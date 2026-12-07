@@ -1,9 +1,10 @@
 """Starts the server without a window (Windows):
 
-    pythonw -m raccontami_sync.background [--home DIR] [--host ADDRESS] [--port N]
+    pythonw -m raccontami_sync.background [--home DIR] [--host ADDRESS] [--port N] [--window]
 
 The server then lives next to the clock: its icon says what it does, opens its page, puts the work
-on hold and stops it. There is no window to close by mistake in the middle of a narration.
+on hold and stops it. There is no window to close by mistake in the middle of a narration. With --window
+its own window (desktopwindow.py) opens as well; closing that window only hides it.
 
 How: the real server is started as a separate process with a console that is never shown. It needs a
 console, shown or not: the voice, ffmpeg and the libraries that call them are console programs, and
@@ -57,6 +58,7 @@ def main(argv=None, wait: float = 40.0, tell=_tell) -> int:
     p.add_argument("--home")
     p.add_argument("--host")
     p.add_argument("--port", type=int)
+    p.add_argument("--window", action="store_true", help="open the server's window at the start")
     a = p.parse_args(argv)
     if a.home:
         os.environ["RACCONTAMI_HOME"] = a.home
@@ -66,6 +68,8 @@ def main(argv=None, wait: float = 40.0, tell=_tell) -> int:
     if a.port:
         os.environ["RACCONTAMI_PORT"] = str(a.port)
     os.environ.update(RACCONTAMI_WINDOWLESS="1", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+    if a.window:
+        os.environ["RACCONTAMI_SHOW_WINDOW"] = "1"
     from . import settings
 
     settings.load()  # the data folder may be set there

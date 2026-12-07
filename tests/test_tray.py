@@ -33,6 +33,12 @@ class TrayTest(unittest.TestCase):
     def test_an_icon_on_windows(self):
         self.assertIsNone(tray.why_not("win32", {}))
 
+    def test_with_a_window_a_click_opens_it(self):
+        self.assertEqual((True, False), tray.click_opens(True))
+
+    def test_in_a_console_a_click_opens_the_page(self):  # the window's item is hidden then, and must not be the default
+        self.assertEqual((False, True), tray.click_opens(False))
+
     def test_what_the_app_asks_for_is_said_with_the_code_to_compare(self):
         rows = connect_window.facts("https://192.168.1.4:8765", "abc", "token.txt", "3fa9-07c2-b1d4-88e0")
         self.assertEqual(["https://192.168.1.4:8765", "abc", "3fa9-07c2-b1d4-88e0"], [value for _, value, _ in rows])

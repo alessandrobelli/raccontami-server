@@ -138,6 +138,61 @@ class State:
         self.seconds = self.seconds or [None] * len(self.steps)
 
 
+# ---- what the window shows, for the console (below) and the real window (setupwindow.py) alike
+
+def lit_blocks(state: State, units: int, now: float) -> set[int]:
+    """Which of the bar's `units` blocks are lit. A bar only fills from a real total; a bar that has not
+    moved for a while blinks its next block (one big file, say), so the step never looks stuck; with no
+    known end three blocks slide across."""
+    if state.fraction is not None:
+        full = round(max(0.0, min(1.0, state.fraction)) * units)
+        lit = set(range(full))
+        if now - state.changed > 4 and full < units and int(now * 2) % 2 == 0:
+            lit.add(full)
+        return lit
+    at = int(now * 8) % (units + 3) - 3
+    return {u for u in range(at, at + 3) if 0 <= u < units}
+
+
+def step_view(state: State, i: int, now: float) -> tuple[str, str, str]:
+    """(mark, status, the text on the right) of step i."""
+    how = state.status[i]
+    if how == "done":
+        return "√", how, elapsed(state.seconds[i] or 0)
+    if how == "skip":
+        return "√", how, "already there"
+    if how == "run":
+        return "►", how, elapsed(now - state.step_started)
+    if how == "fail":
+        return "×", how, "failed"
+    if how == "stop":
+        return "×", how, "stopped"
+    return " ", how, ""
+
+
+def progress_text(state: State, now: float) -> tuple[str, str]:
+    """Under the bar: how far (or that it works) on the left, the running step's time on the right."""
+    left = f"{int(state.fraction * 100)}%" if state.fraction is not None else "Working" + "." * (int(now * 2) % 4)
+    right = elapsed(now - state.step_started) if state.current >= 0 and not state.finished else ""
+    return left, right
+
+
+def status_pieces(state: State, now: float) -> list[str]:
+    done = sum(1 for s in state.status if s in ("done", "skip"))
+    at = min(len(state.steps), done + (0 if state.finished else 1))
+    return [f"Step {at} of {len(state.steps)}", f"Total {elapsed(now - state.started)}", f"Log: {state.log_path}"]
+
+
+def failure_text(label: str, lines: list[str], log_path) -> str:
+    text = f"This step failed: {label}"
+    if lines:
+        text += "\nIts last lines:\n" + "\n".join("  " + x for x in lines)
+    return text + f"\n\nEverything it printed is in {log_path}\nRun the installer again to continue: what is done is kept."
+
+
+STOPPED = "Stopped. Run the installer again to continue: what is done is kept."
+
+
 def _sgr(fg, bg, bold=False) -> str:
     return f"\x1b[{1 if bold else 22};38;2;{fg[0]};{fg[1]};{fg[2]};48;2;{bg[0]};{bg[1]};{bg[2]}m"
 
@@ -190,33 +245,38 @@ class Row:
 def _bar(state: State, width: int, now: float) -> Row:
     """Windows 95 blocks: each one a full cell and a half, so a thin gap shows between them."""
     row, units = Row(), width // 2
-    if state.fraction is not None:
-        full = round(max(0.0, min(1.0, state.fraction)) * units)
-        lit = set(range(full))
-        if now - state.changed > 4 and full < units and int(now * 2) % 2 == 0:
-            lit.add(full)  # stalled (one big file, say): the next block blinks, so the step never looks stuck
-    else:  # no known end: three blocks slide across
-        at = int(now * 8) % (units + 3) - 3
-        lit = {u for u in range(at, at + 3) if 0 <= u < units}
+    lit = lit_blocks(state, units, now)
     for u in range(units):
         row.add("█▌", NAVY) if u in lit else row.add("  ")
     return row.fill(width)
 
 
-def _step_rows(state: State, count: int, width: int, now: float) -> list[Row]:
-    n = len(state.steps)
-    start = max(0, min(state.current - count // 2, n - count)) if n > count else 0
-    rows = []
+def step_lines(n: int, current: int, count: int) -> list[tuple[str, int]]:
+    """What the step list's `count` lines show of `n` steps: ("step", i), or when they don't all fit, the
+    running step in the middle and ("earlier", how many) / ("more", how many) at the edges."""
+    start = max(0, min(current - count // 2, n - count)) if n > count else 0
+    lines = []
     for i in range(start, min(n, start + count)):
-        row, how = Row(), state.status[i]
-        if count >= 3 and ((i == start and start > 0) or (i == start + count - 1 and start + count < n)):
-            text = f"     … {start + 1} earlier" if i == start else f"     … {n - start - count + 1} more"
-            rows.append(row.add(_fit(text, width), MUTED))
+        if count >= 3 and i == start and start > 0:
+            lines.append(("earlier", start + 1))
+        elif count >= 3 and i == start + count - 1 and start + count < n:
+            lines.append(("more", n - start - count + 1))
+        else:
+            lines.append(("step", i))
+    return lines
+
+
+def _step_rows(state: State, count: int, width: int, now: float) -> list[Row]:
+    rows = []
+    for kind, i in step_lines(len(state.steps), state.current, count):
+        row = Row()
+        if kind != "step":
+            rows.append(row.add(_fit(f"     … {i} {kind}", width), MUTED))
             continue
-        mark, fg, bold, right = {"done": ("√", BLACK, False, elapsed(state.seconds[i] or 0)),
-                                 "skip": ("√", MUTED, False, "already there"),
-                                 "run": ("►", BLACK, True, elapsed(now - state.step_started)),
-                                 "fail": ("×", RED, True, "failed")}.get(state.status[i], (" ", MUTED, False, ""))
+        how = state.status[i]
+        mark, _, right = step_view(state, i, now)
+        fg, bold = {"done": (BLACK, False), "skip": (MUTED, False), "run": (BLACK, True),
+                    "fail": (RED, True), "stop": (RED, True)}.get(how, (MUTED, False))
         label_width = width - 6 - len(right) - 2
         row.add("   ").add(mark, fg, bold=bold).add(" ").add(_fit(state.steps[i], label_width), fg if how != "done" else BLACK, bold=bold)
         row.add(" " + right.rjust(width - row.width - 2) + " ", MUTED if how != "run" else BLACK)
@@ -259,20 +319,14 @@ def window_rows(state: State, width: int, height_left: int, now: float) -> list[
     rows.append(boxed(Row().add(" ").add("┌" + "─" * (group - 6), DARK).add("┐", LIGHT).add(" ").fill(group - 2)))
     rows.append(boxed(Row().add(" ").add("│", DARK).join(_bar(state, group - 6, now)).add("│", LIGHT).add(" ").fill(group - 2)))
     rows.append(boxed(Row().add(" ").add("└", DARK).add("─" * (group - 6) + "┘", LIGHT).add(" ").fill(group - 2)))
-    if state.fraction is not None:
-        left = f" {int(state.fraction * 100)}%"
-    else:
-        left = " Working" + "." * (int(now * 2) % 4)
-    right = elapsed(now - state.step_started) + " " if state.current >= 0 and not state.finished else ""
+    left, right = progress_text(state, now)
+    left, right = " " + left, right + " " if right else ""
     rows.append(boxed(Row().add(left.ljust(group - 2 - len(right)) + right)))
     rows.append(Row().add("│", LIGHT).add("  ").add("└" + "─" * (group - 2) + "┘", LIGHT).add("  ").add("│", DARK))
     rows.append(face_row())
 
-    done = sum(1 for s in state.status if s in ("done", "skip"))
-    at = min(len(state.steps), done + (0 if state.finished else 1))
     status = Row().add(" ")
-    for i, piece in enumerate([f"Step {at} of {len(state.steps)}", f"Total {elapsed(now - state.started)}",
-                               f"Log: {state.log_path}"]):
+    for i, piece in enumerate(status_pieces(state, now)):
         if i:
             status.add(" │ ", DARK)
         status.add(piece)
@@ -344,6 +398,10 @@ class Screen:
         self.lock = threading.Lock()
         self.stopping = threading.Event()
         self.thread: threading.Thread | None = None
+        self.proc: subprocess.Popen | None = None  # the step running now (run() sets it), for Stop
+        self.cancelled = threading.Event()
+        self.child_flags = 0  # creationflags of the steps (the real window starts them without a console)
+        self.echo = not self.fancy  # plain lines: each step and its output printed as it comes
 
     # the steps tell it what happens
     def __enter__(self) -> Screen:
@@ -367,7 +425,7 @@ class Screen:
             s.status[i] = "run"
         self.tail.clear()
         self._log(f"\n== {self.state.steps[i]}")
-        if not self.fancy:
+        if self.echo:
             self._say(f"\n== {self.state.steps[i]}")
 
     def feed(self, line: str) -> None:
@@ -379,7 +437,7 @@ class Screen:
         if kept:
             self._log(kept)
             self.tail.append(kept)
-            if not self.fancy:
+            if self.echo:
                 self._say(kept)
         if update is not None:
             with self.lock:
@@ -398,7 +456,7 @@ class Screen:
             self.state.seconds[i] = time.monotonic() - self.state.step_started
             spent = self.state.seconds[i]
         self._log({"done": f"-- done in {elapsed(spent)}", "skip": "-- already there", "fail": "-- failed"}[how])
-        if how == "skip" and not self.fancy:
+        if how == "skip" and self.echo:
             self._say("already there")
 
     def finish(self, linger: float = 1.5) -> None:
@@ -422,6 +480,28 @@ class Screen:
 
     def last_lines(self) -> list[str]:
         return list(self.tail)
+
+    def cancel(self) -> None:
+        """Stop: the running step ends, with everything it started."""
+        self.cancelled.set()
+        proc = self.proc
+        if proc is not None:
+            stop_tree(proc)
+
+    def failed(self, label: str) -> None:
+        """After a step failed: the window closes and says which step, its last lines and where the log is."""
+        drawn = self.fancy  # a plain window already shows its lines
+        self.close()
+        text = failure_text(label, self.last_lines() if drawn else [], self.state.log_path)
+        self._say("\n" + text)
+
+    def stopped(self) -> None:
+        with self.lock:
+            if 0 <= self.state.current < len(self.state.status) and self.state.status[self.state.current] == "run":
+                self.state.status[self.state.current] = "stop"
+        self._log("-- stopped")
+        self.close()
+        self._say("\n" + STOPPED)
 
     # drawing
     def _tick(self) -> None:
@@ -465,6 +545,10 @@ class Screen:
         except (OSError, ValueError):  # the window was closed
             pass
 
+    def done_text(self, text: str) -> None:
+        """The last words after everything went well."""
+        self._say(text)
+
     def _say(self, text: str) -> None:
         print(text, file=self.out, flush=True)
 
@@ -474,10 +558,34 @@ class Screen:
             self.log.flush()
 
 
+def stop_tree(p: subprocess.Popen) -> None:
+    """Ends a step and every process it started (a pip build, a narrator on the graphics card): killing only
+    the step would leave those running where nobody can see them."""
+    if p.poll() is not None:
+        return
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    else:
+        import signal
+        try:
+            os.killpg(p.pid, signal.SIGKILL)  # run() starts each step in a session of its own
+        except OSError:
+            pass
+    try:
+        p.kill()
+    except OSError:
+        pass
+
+
 def run(argv, env, screen: Screen) -> int:
     """Runs one step, its output (errors too) read line by line into the window and the log."""
+    extra = {"creationflags": screen.child_flags} if sys.platform == "win32" else {"start_new_session": True}
     with subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT, bufsize=0) as p:
+                          stderr=subprocess.STDOUT, bufsize=0, **extra) as p:
+        screen.proc = p
+        if screen.cancelled.is_set():  # Stop came while it was starting
+            stop_tree(p)
         rest = b""
         try:
             while True:
@@ -491,8 +599,10 @@ def run(argv, env, screen: Screen) -> int:
                 screen.feed(rest.decode("utf-8", "replace"))
             return p.wait()
         except BaseException:  # Ctrl+C, or the window closing: the step does not go on alone
-            p.kill()
+            stop_tree(p)
             raise
+        finally:
+            screen.proc = None
 
 
 # ---- the demo: fake steps, to see the window without installing anything ------------------------------
@@ -534,7 +644,8 @@ sys.exit(1)
 """
 
 
-def demo(fail: bool) -> int:
+def demo(fail: bool, make=None) -> int:
+    """[make]: the window class (Screen by default; setupwindow.Window for the real window)."""
     import tempfile
     steps = [("Python environment: server", "import time; time.sleep(1.5)", False),
              ("PyTorch with CUDA for the server (about 3 GB the first time)", _PIP, False),
@@ -546,7 +657,7 @@ def demo(fail: bool) -> int:
         steps.insert(4, ("The other packages for the voice VoxCPM2 (a few minutes)", _FAIL, False))
     log = os.path.join(tempfile.gettempdir(), "raccontami-setup-demo-log.txt")
     info = ["Installing to C:\\Users\\you\\raccontami", "Languages: English, Italian, Turkish   Port: 8765"]
-    with Screen(info, [s[0] for s in steps], log) as screen:
+    with (make or Screen)(info, [s[0] for s in steps], log) as screen:
         for i, (label, code, there) in enumerate(steps):
             screen.begin(i, "Checking what is already there" if there else "Starting")
             if there:
@@ -554,15 +665,16 @@ def demo(fail: bool) -> int:
                 screen.end(i, "skip")
                 continue
             if run([sys.executable, "-u", "-c", code], dict(os.environ, PYTHONUNBUFFERED="1"), screen):
+                if screen.cancelled.is_set():
+                    screen.stopped()
+                    return 1
                 screen.end(i, "fail")
                 time.sleep(1)
-                screen.close()
-                print(f"This step failed: {label}\nIts last lines:\n" + "\n".join("  " + x for x in screen.last_lines()))
-                print(f"\nThe whole output is in {log}")
+                screen.failed(label)
                 return 1
             screen.end(i, "done")
         screen.finish()
-    print("Done (demo: nothing was installed).")
+    screen.done_text("Done (demo: nothing was installed).")
     return 0
 
 

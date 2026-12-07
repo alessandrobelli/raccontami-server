@@ -356,8 +356,9 @@ class ServerRunningTest(unittest.TestCase):
 class StepsRunTest(unittest.TestCase):
     """The step loop itself, with small fake steps in a throwaway home folder (plain output: not a console)."""
 
-    def run_steps(self, *steps):
+    def run_steps(self, *steps, extra=()):
         import contextlib
+        import functools
         import io
         import shutil
         import tempfile
@@ -365,14 +366,23 @@ class StepsRunTest(unittest.TestCase):
         home = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, home, True)
         out = io.StringIO()
+        quick = functools.partial(install.setupwindow.Window, linger=0.1)  # no pause after the last step
         with mock.patch.object(install, "plan", return_value=list(steps)), \
-                mock.patch.object(install, "port_in_use", return_value=False), contextlib.redirect_stdout(out):
-            code = install.main(["--home", home, "--languages", "en"])
+                mock.patch.object(install, "port_in_use", return_value=False), \
+                mock.patch.object(install.setupwindow, "Window", quick), contextlib.redirect_stdout(out):
+            code = install.main(["--home", home, "--languages", "en", *extra])
         log = (Path(home) / install.LOG).read_text(encoding="utf-8")
         return code, out.getvalue(), log
 
     def step(self, label, code, unless=None):
         return install.Step(label, [sys.executable, "-c", code], unless=[sys.executable, "-c", unless] if unless else None)
+
+    def test_the_real_window_runs_the_steps_too(self):  # with no desktop it runs them plain, which passes as well
+        self.assertEqual(0, self.run_steps(self.step("Say hello", "print('hello')"), extra=["--window"])[0])
+
+    def test_in_the_real_window_a_steps_output_still_goes_to_the_log(self):
+        log = self.run_steps(self.step("Say hello", "print('hello from the step')"), extra=["--window"])[2]
+        self.assertIn("hello from the step", log)
 
     def test_a_good_step_ends_with_done(self):
         self.assertEqual(0, self.run_steps(self.step("Say hello", "print('hello')"))[0])

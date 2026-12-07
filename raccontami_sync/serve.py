@@ -64,6 +64,9 @@ def main() -> None:
     from . import serverwindow
 
     serverwindow.install()  # the Windows 95 window, in a real console; before uvicorn, so its messages pass through it
+    from . import desktopwindow
+
+    desktopwindow.install()  # without a console (background.py): the same look in a real window, shown when asked
     from .paths import DATA
 
     start = options()

@@ -58,7 +58,7 @@ logging.getLogger("torch.distributed.elastic.multiprocessing.redirects").setLeve
 
 from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, UploadFile  # noqa: E402
 
-from . import aligners, awake, banner, connect_window, gpu_share, langmanage, languages, narrate, paths, pipeline, serverwindow, settings, single, tray, unfinished  # noqa: E402
+from . import aligners, awake, banner, connect_window, desktopwindow, gpu_share, langmanage, languages, narrate, paths, pipeline, serverwindow, settings, single, tray, unfinished  # noqa: E402
 from .gate import Gate  # noqa: E402
 from .jsonfile import read_json, write_json  # noqa: E402
 from .positions import Positions, valid as valid_position  # noqa: E402
@@ -74,10 +74,13 @@ def log(msg: str) -> None:
     """One readable line in the server window and in server.log."""
     now = time.localtime()
     line = time.strftime("%H:%M:%S", now) + "  " + msg
+    if desktopwindow.current:  # the real window of a server without a console, as well as the lines below
+        desktopwindow.current.line(time.strftime("%H:%M:%S", now), msg)
     if serverwindow.current:  # the Windows 95 window (serverwindow.py); server.log below stays plain
         serverwindow.current.line(time.strftime("%H:%M:%S", now), msg)
     else:
-        print(line, flush=True)
+        with desktopwindow.quiet():  # in the real window already
+            print(line, flush=True)
     try:
         with open(LOG, "a", encoding="utf-8") as f:
             f.write(time.strftime("%Y-%m-%d ", now) + line + "\n")
@@ -92,7 +95,8 @@ def log_block(lines: list[str], shown: list[str] | None = None, window: tuple | 
     if serverwindow.current and window:
         serverwindow.current.block(*window)
     else:
-        print("\n".join(lines if shown is None else shown), flush=True)
+        with desktopwindow.quiet():
+            print("\n".join(lines if shown is None else shown), flush=True)
     try:
         with open(LOG, "a", encoding="utf-8") as f:
             f.write("".join(" " * len("2026-01-01 ") + line + "\n" for line in lines))
@@ -451,8 +455,10 @@ async def _lifespan(_app):
     waiting = [j for j in jobs.values() if j.state == "queued"]
     held = [j for j in jobs.values() if j.state == unfinished.HELD]
     # the token is read by somebody at this computer, as in the window; with RACCONTAMI_TOKEN there is no file
+    desk = desktopwindow.current
     icon = tray.start(NAME, work_summary, work_can, hold_everything, continue_everything, stop_server, log, folder=DATA,
-                      connect=lambda: connect_window.facts(for_phone, TOKEN, token_file, code, tray.own_port()))
+                      connect=lambda: connect_window.facts(for_phone, TOKEN, token_file, code, tray.own_port()),
+                      window=desk.show if desk else None)
 
     def startup(token: str | None) -> list:
         """The start-up block's sections (banner.py); [token] None says which file holds it instead."""
@@ -483,7 +489,7 @@ async def _lifespan(_app):
             ("UNFINISHED WORK",
              ([("Resuming", "\n".join(j.label() for j in waiting), "")] if waiting else [])
              + ([("On hold", "\n".join(j.label() for j in held),
-                  "Not worked on. Continue them from the server's page, or start the server in a window to be "
+                  "Not worked on. Continue them from the server's page, or start the server in a console to be "
                   "asked again.")] if held else [])),
         ]
 
@@ -497,7 +503,15 @@ async def _lifespan(_app):
     else:
         log(f"Raccontami server {VERSION} is running")
         log_block(banner.render(startup(None)), shown=banner.render(shown))
-    if icon is not None and HIDDEN:  # no window: without a word, a double click would seem to do nothing
+    asked = os.environ.get("RACCONTAMI_SHOW_WINDOW") == "1"
+    if desk:  # the real window gets the token (in its fields, never in a log) and what it needs to act
+        desk.status = lambda: (work_summary(), tray.own_url())
+        desk.quit_server, desk.has_icon = stop_server, icon is not None
+        desk.block(f"Raccontami Server {VERSION}", startup(TOKEN))
+        if asked or icon is None:  # without an icon the window is the only way to see and stop the server
+            desk.show()
+    if icon is not None and HIDDEN and not (desk and asked):
+        # no window: without a word, a double click would seem to do nothing
         icon.announce("The server is running. This icon opens its page, shows how to connect the phone, and stops it."
                       + (f" {len(held)} unfinished job(s) are kept on hold: continue them from this icon's menu."
                          if held else ""))
@@ -505,6 +519,8 @@ async def _lifespan(_app):
     stopping.set()  # also on Ctrl+C: a narration that is still being stopped is not written down as failed
     if icon is not None:
         icon.stop()
+    if desk:
+        desk.stop()
 
 
 app = FastAPI(title="Raccontami sync server", version=VERSION, lifespan=_lifespan)

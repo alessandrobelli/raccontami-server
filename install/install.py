@@ -1,12 +1,14 @@
 """The Windows installer's work once its files are in place: the Python environments, PyTorch, the
 packages, the models, settings.txt and start-server.bat. Run by the installer (installer/raccontami.iss)
-with the Python it brings, in a window of its own: the setup window (raccontami_sync/console95.py) shows each step and how
-far it is, and <home>\\setup-log.txt keeps everything the steps printed.
+with the Python it brings: the setup window shows each step and how far it is, and <home>\\setup-log.txt keeps
+everything the steps printed. With --window (the installer) it is a real window (raccontami_sync/setupwindow.py)
+and the installer keeps this program's console hidden; without, it is drawn in the console (console95.py).
 Safe to run again: what is there is kept and only what is missing is added; an environment that exists
 is never made anew (it belongs to the Python that made it).
 
   python install.py --home C:\\Users\\me\\raccontami [--models E:\\models] [--port 8766] [--languages en,es] [--gpus 0]
                     [--narrator "a calm voice"] [--remake-narrators] [--skip-models] [--phone-models] [--dry-run]
+                    [--window]
 """
 
 from __future__ import annotations
@@ -20,12 +22,13 @@ import shutil
 import socket
 import subprocess
 import sys
+import traceback
 from dataclasses import dataclass
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
-from raccontami_sync import console95, langmanage  # noqa: E402
+from raccontami_sync import console95, langmanage, setupwindow  # noqa: E402
 from raccontami_sync import languages as catalogue  # noqa: E402
 from raccontami_sync import settings  # noqa: E402
 from raccontami_sync.paths import model_homes  # noqa: E402
@@ -327,13 +330,24 @@ def main(argv=None) -> int:
     a.add_argument("--phone-models", action="store_true")
     a.add_argument("--dry-run", action="store_true", help="say what would run, run nothing")
     a.add_argument("--pause-on-error", action="store_true", help="keep the window open after a failure (the installer's window)")
+    a.add_argument("--window", action="store_true",
+                   help="show the steps in a real window (the installer starts this in a hidden console)")
     args = a.parse_args(argv)
     try:
         code = _run(args)
     except KeyboardInterrupt:  # Ctrl+C, or the window closing
         print("\nStopped. Run the installer again to continue: what is done is kept.")
         code = 1
-    if code and args.pause_on_error:
+    except Exception as e:  # noqa: BLE001  in a hidden console nobody would see the error: it goes to the log and a box
+        if not args.window:
+            raise
+        log = ntpath.join(full_folder(args.home), LOG)
+        with open(log, "a", encoding="utf-8") as f:
+            traceback.print_exc(file=f)
+        setupwindow.tell(f"The setup stopped with an error:\n\n{type(e).__name__}: {e}\n\nThe details are in {log}. "
+                         "Run the installer again to continue: what is done is kept.")
+        code = 1
+    if code and args.pause_on_error and not args.window:
         input("\nPress Enter to close this window.")
     return code
 
@@ -370,8 +384,11 @@ def _run(args) -> int:
         print(f"Graphics:    card {gpus}")
     if port_in_use(port.number):
         if raccontami_answers(port.number):
-            print(f"\nThe Raccontami server is running (port {port.number}). Stop it first: its icon next to the clock, "
-                  "Stop the server. Then run the installer again.")
+            text = (f"The Raccontami server is running (port {port.number}). Stop it first: its icon next to the clock, "
+                    "Stop the server. Then run the installer again.")
+            print("\n" + text)
+            if args.window:  # the console is hidden: say it where it can be read
+                setupwindow.tell(text)
             return 1
         print(f"\nPort {port.number} is used by another program, so the server cannot start until that program stops. "
               f"Or give the server another port: RACCONTAMI_PORT in {settings_file}.")
@@ -409,20 +426,19 @@ def _run(args) -> int:
     info = [f"Installing to {home}", f"Languages: {', '.join(catalogue.name(lang) for lang in langs)}   Port: {port.number}",
             *(f"Note: {n}" for n in notes)]
     # the steps' output is read by the setup window (console95.py): it shows what they do, the log keeps every line
-    with console95.Screen(info, [s.label for s in steps], log) as screen:
+    window = setupwindow.Window if args.window else console95.Screen
+    with window(info, [s.label for s in steps], log) as screen:
         for i, s in enumerate(steps):
             screen.begin(i, "Checking what is already there" if s.unless else "Starting")
             if s.unless and subprocess.run(s.unless, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
                 screen.end(i, "skip")
                 continue
             if console95.run(s.argv, env, screen) != 0:
+                if screen.cancelled.is_set():  # Stop in the window
+                    screen.stopped()
+                    return 1
                 screen.end(i, "fail")
-                drawn = screen.fancy  # a plain window already shows these lines
-                screen.close()
-                print(f"\nThis step failed: {s.label}")
-                if drawn:
-                    print("Its last lines:\n" + "\n".join("  " + x for x in screen.last_lines()))
-                print(f"\nEverything it printed is in {log}\nRun the installer again to continue: what is done is kept.")
+                screen.failed(s.label)  # which step, its last lines and the log
                 return 1
             if s.stamp:  # an update skips this step while what it depends on is unchanged
                 Path(s.stamp[0]).write_text(s.stamp[1], encoding="utf-8")
