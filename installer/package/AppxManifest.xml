@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Windows app package's manifest. installer\build-package.ps1 fills in the @...@ values. -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:desktop2="http://schemas.microsoft.com/appx/manifest/desktop/windows10/2"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap10 desktop desktop2 rescap">
+
+  <Identity Name="@NAME@" Publisher="@PUBLISHER@" Version="@VERSION@" ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>@DISPLAYNAME@</DisplayName>
+    <PublisherDisplayName>@PUBLISHERDISPLAYNAME@</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <!-- pythonw: no console. The first start sets the server up, then starts it (raccontami_sync/firststart.py). -->
+    <Application Id="Server" Executable="python\pythonw.exe" uap10:Parameters="-m raccontami_sync.firststart" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="@DISPLAYNAME@" Description="Syncs audiobooks and narrates stories for the Raccontami app"
+        BackgroundColor="transparent" Square150x150Logo="Assets\Square150.png" Square44x44Logo="Assets\Square44.png" />
+      <Extensions>
+        <!-- off until the reader turns it on in Windows' Startup apps -->
+        <desktop:Extension Category="windows.startupTask" Executable="python\pythonw.exe" uap10:Parameters="-m raccontami_sync.firststart" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="RaccontamiServer" Enabled="false" DisplayName="@DISPLAYNAME@" />
+        </desktop:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Extensions>
+    <!-- phones on the home network reach the server: the program that listens is the package's python.exe -->
+    <desktop2:Extension Category="windows.firewallRules">
+      <desktop2:FirewallRules Executable="python\python.exe">
+        <desktop2:Rule Direction="in" IPProtocol="TCP" Profile="all" LocalPortMin="@PORT@" LocalPortMax="@PORT@" />
+      </desktop2:FirewallRules>
+    </desktop2:Extension>
+  </Extensions>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

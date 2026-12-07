@@ -70,17 +70,22 @@ same steps but have not been run on real hardware yet; reports welcome.
      administrator's permission once.
    - **Start at login:** the server then starts without a window, as an icon next to the clock.
 
-   A second window then downloads the Python packages and the models: around half an hour on a
-   fast connection, hours on a slow one. If it stops, open the installer again: what is done is kept.
-4. **When it works**, leave **Start the server now** ticked: a window titled *Raccontami server*
-   shows, under **CONNECT THE PHONE**, the three things the phone needs: the **Address** (like
-   `https://192.168.1.20:8765`), the **Token** (the server's password) and a **Code** of twenty
-   digits. Started without a window, the same is under **Connect the phone** in the menu of its
-   icon next to the clock.
+   The setup window then downloads the Python packages and the models: around half an hour on a
+   fast connection, hours on a slow one. It shows each step and how far it is, in the style of a
+   Windows 95 setup; `setup-log.txt` in the server's folder keeps everything the steps printed.
+   **Stop** asks first, then ends the running step. If a step fails, the window shows its last
+   lines until you close it. Either way, open the installer again: what is done is kept.
+4. **When it works**, leave **Start the server now** ticked: the server's window opens and shows,
+   under **Connect the phone**, the three things the phone needs, each with a **Copy** button: the
+   **Address** (like `https://192.168.1.20:8765`), the **Token** (the server's password) and a
+   **Code** of twenty digits. Beside them, *Activity* lists what the server does, with a status bar
+   at the foot; `server.log` in the data folder keeps the same lines as plain text, without the
+   token. Closing the window only hides it: the server goes on as an icon next to the clock, whose
+   menu opens the window again or stops the server.
 5. Go on with [Connect this phone](#connect-this-phone).
 
-To start the server later: Start menu, **Raccontami server** (without a window) or **Raccontami
-server (with a window)**.
+To start the server later: Start menu, **Raccontami server** (its window opens) or **Raccontami
+server (console)** (the same in a console window; closing that stops the server).
 
 With git, Python 3.12 and ffmpeg already installed, the installer can also be run from a clone:
 
@@ -213,15 +218,21 @@ switch it.
 ### The icon next to the clock (Windows)
 
 Windows may keep it behind the small arrow there. Its colour says whether the server is working, on
-hold or idle. A click opens the page. Its menu has **Connect the phone**, puts everything on hold,
-continues it, and stops the server. `RACCONTAMI_TRAY=0` switches the icon off.
+hold or idle. A click opens the server's window (the page, when the server runs in a console). Its
+menu opens the page, has **Connect the phone**, puts everything on hold, continues it, and stops the
+server. `RACCONTAMI_TRAY=0` switches the icon off; the window then stays the way to stop the server.
 
 ### With or without a window
 
-- **In a window** (`start-server.bat`): the window shows what happens. Closing it stops the server.
-- **Without a window** (the shortcut, or at login): the server lives next to the clock only, so
-  there is no window to close by mistake in the middle of a narration. A notification says it has
-  started. What the window would have shown is in `server-data/window.log`.
+- **With its window** (Start menu, **Raccontami server**): the window shows how to connect the
+  phone and what happens. Closing it only hides it, so a narration is never stopped by mistake;
+  the icon next to the clock opens it again (**Show the server's window**).
+- **Without a window** (at login): the server lives next to the clock only. A notification says it
+  has started, and the icon opens its window. What a console would have shown is in
+  `server-data/window.log`.
+- **In a console** (`start-server.bat`, Start menu **Raccontami server (console)**): the same
+  Windows 95 style, drawn in the console. Closing it stops the server. `RACCONTAMI_PLAIN=1` gives
+  plain lines instead.
 
 Only one server runs on a data folder: a second start says so and ends.
 
@@ -232,8 +243,8 @@ again depends on how the server starts:
 
 | Started | Unfinished work |
 |---|---|
-| In a window | The server asks about each job: continue, delete, or keep on hold. Without an answer within a minute (`RACCONTAMI_ASK_SECONDS`, 0 = wait for ever) work that was running continues, and nothing is deleted |
-| Without a window | It waits on hold, so the graphics card is not taken unasked at login. The icon says so; continue from its menu or the page |
+| In a console | The server asks about each job: continue, delete, or keep on hold. Without an answer within a minute (`RACCONTAMI_ASK_SECONDS`, 0 = wait for ever) work that was running continues, and nothing is deleted |
+| With its window, or without a window | It waits on hold, so the graphics card is not taken unasked at login. The icon says so; continue from its menu or the page |
 | As a service, or in Docker | It continues by itself |
 
 Stopping the server from the icon leaves a narration to be asked about at the next start, instead
@@ -474,6 +485,7 @@ as an environment variable (a service file, `docker run -e`) wins over the file.
 | `RACCONTAMI_KEEP_AWAKE` | on | `0`: Windows may go to sleep while a job runs |
 | `RACCONTAMI_TRAY` | on | `0`: no icon next to the clock |
 | `RACCONTAMI_ASK_SECONDS` | 60 | how long a server started in a window waits for an answer about unfinished work; 0 = for ever |
+| `RACCONTAMI_PLAIN` | unset | `1`: the server in a console (and `install.py` run in one) prints plain lines instead of the Windows 95 style |
 | `RACCONTAMI_HOST`, `RACCONTAMI_PORT` | `0.0.0.0`, `8765` | where the server listens. The installer picks the next free port and writes it here when another program holds 8765; the app's **Search local network** looks on 8765, so on another port type the address the server's window shows |
 | `RACCONTAMI_LANGUAGES` | `en,it` | the installed languages (see [Languages](#languages)); the installer sets this line |
 | `RACCONTAMI_GPUS` | all | the NVIDIA card(s) the server uses, by their number in `nvidia-smi` (`1`); the installer sets it when the PC has several |
@@ -500,7 +512,7 @@ hours.
 | You see | Why, and what to do |
 |---|---|
 | *Windows protected your PC* when opening the installer | The installer is not signed, so Windows does not know it. Click **More info**, then **Run anyway**. It is built from this repository by GitHub (the *Windows installer* workflow), and its SHA-256 is in `SHA256.txt` on the release page: see the [code signing policy](#code-signing-policy) |
-| The installer's second window stops with an error | The lines above the error say which step failed (often the connection, or a full drive). Open the installer again: what is done is kept, and it continues from there |
+| The installer's second window stops with an error | It names the step that failed and shows its last lines (often the connection, or a full drive). Everything the steps printed is in `setup-log.txt` in the server's folder. Open the installer again: what is done is kept, and it continues from there |
 | The app can't reach the server | Open the server's address in the phone's browser, starting with `https://` (`http://` with `RACCONTAMI_TLS=0`). A reachable server shows a certificate warning, which is expected because the certificate is its own, and then its page. No answer at all: the server is not running, the address or the network is wrong, or the firewall blocks it (next line) |
 | The app says "The server refused the token" | The token in the app is not this server's (it changes when `token.txt` in the data folder is deleted, or with `RACCONTAMI_TOKEN`). Copy it again from the server's window or its **Connect the phone** window, and tap **Test and save** |
 | The app says "Server error 404: The server no longer has this story …" (before version 0.3.0: "… unknown job") | The server no longer has that job: it was deleted on the server's page, or the server now runs with another data folder. **Retry** in the app sends the story again |
@@ -524,6 +536,19 @@ hours.
 
 The three Python environments exist because the voices need library versions that conflict with
 each other. The API the app uses is described in [docs/api.md](docs/api.md).
+
+Every Windows install gets the same files:
+
+- **Packages:** the installer installs each environment from its lock file
+  (`requirements-…-lock-windows.txt`): every package at one version, checked against its hash
+  (`pip --require-hashes`). The `requirements*.txt` stay the files to edit, and what Linux and Docker
+  install; after changing one, run `tools/lock_windows.py` (its first lines say how). Packages that
+  come only as source (openai-whisper, among others) are built on the computer: their own file is
+  checked, the build tools are not.
+- **Models:** every model in the tables is downloaded and loaded at a fixed commit
+  (`REVISIONS` in `raccontami_sync/languages.py`). A model you choose yourself, in `settings.txt` or
+  `voices.json`, follows its repository, and so do the optional phone models.
+- **PyTorch already installed** by an older version of the installer is kept as it is, unchecked.
 
 ## Licence
 

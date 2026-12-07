@@ -77,6 +77,54 @@ VOICE_MODELS = {
     "voxcpm2": {"label": "VoxCPM2", "env": "env-a", "requirements": "requirements-voxcpm.txt",
                 "repo": "openbmb/VoxCPM2", "model_gb": 4.6, "env_gb": 5.7, "sample": True},
 }
+
+# Every model above at a fixed commit, so every install downloads and loads the same files (a model's owner
+# can change its repository at any time). Setup fetches and the server loads with the same commit; a model
+# the user chose themselves (settings.txt, voices.json, a folder) has none and follows its repository.
+# To move one: its commit from https://huggingface.co/api/models/<repo>/revision/main ("sha"); installs then
+# download it again on their next setup.
+REVISIONS = {
+    "facebook/wav2vec2-large-960h-lv60-self": "54074b1c16f4de6a5ad59affb4caa8f2ea03a119",
+    "jonatasgrosman/wav2vec2-large-xlsr-53-italian": "dab04a3e00d8326052f3fb22a6ff276b822f6131",
+    "jonatasgrosman/wav2vec2-large-xlsr-53-spanish": "96d7e9b4e4a78af515a3c6d3cee7c0826045d276",
+    "mpoyraz/wav2vec2-xls-r-300m-cv7-turkish": "708639f50559d7970f462e13ec64d3f059ca89f6",
+    "jonatasgrosman/wav2vec2-large-xlsr-53-german": "4b8a02957378d0f2da2ef74091156b032c485a89",
+    "jonatasgrosman/wav2vec2-large-xlsr-53-french": "7c79e105a6525d38e1e69f640b974b4a679723cc",
+    "jonatasgrosman/wav2vec2-large-xlsr-53-portuguese": "634ac655299bcdc46c83bc01da9bab52d2987e4f",
+    "jonatasgrosman/wav2vec2-large-xlsr-53-russian": "2329100508896c6d9b157019803ab5601e6f3406",
+    "jonatasgrosman/wav2vec2-large-xlsr-53-arabic": "af46c2d8531b8dcbb5e23b952f739b372c2e5d2d",
+    "Alvenir/wav2vec2-base-da-ft-nst": "f8e0c5370b6db09ff54eb8a15ed642f58eaae55f",
+    "jonatasgrosman/wav2vec2-large-xlsr-53-dutch": "46f221381d200f7bef268309b3f02023ccf11fcc",
+    "Finnish-NLP/wav2vec2-xlsr-300m-finnish-lm": "5ba6a32f063b1f9e866057fd9dd5a93be8f8516e",
+    "lighteternal/wav2vec2-large-xlsr-53-greek": "c5c82840b689b827a2029deefe82670c7c5809a0",
+    "imvladikon/wav2vec2-xls-r-300m-lm-hebrew": "a532e94f9747ade06ec9b3a45aee3d7965dd8f84",
+    "Harveenchadha/hindi_base_wav2vec2": "c372b40c39a67efbe26dcf01859ad9997e6042c7",
+    "indonesian-nlp/wav2vec2-indonesian-javanese-sundanese": "e5e699fa5aa5bdce999276a90a29589587b58ac9",
+    "NbAiLab/nb-wav2vec2-300m-bokmaal": "4783f50808c12aa3d8f31b5da3c1b74a18e1a386",
+    "jonatasgrosman/wav2vec2-large-xlsr-53-polish": "6b1cea36bd8bc5f65ec8081667cd9c0207d51970",
+    "Akashpb13/Swahili_xlsr": "6813af8fb013f62b3cec98e6a3a3957027e48a8f",
+    "KBLab/wav2vec2-large-voxrex-swedish": "ca70e31c06a2617bf7fe3b4fb5d387d2b19b2983",
+    "Khalsuu/filipino-wav2vec2-l-xls-r-300m-official": "06e33a5630c543cffb68a011fef6eea64dcc09d8",
+    "leduytan93/Fine-Tune-XLSR-Wav2Vec2-Speech2Text-Vietnamese": "67e3051208e7188148ac71f791ae96e5874e6d86",
+    "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice": "0c0e3051f131929182e2c023b9537f8b1c68adfe",
+    "openbmb/VoxCPM2": "7936080b41163874f38610f46f438e2c0757f9fd",
+}
+
+
+def revision(model: str) -> str | None:
+    """The commit a model of the catalogue is fetched and loaded at; None for any other model or a folder."""
+    return REVISIONS.get(model)
+
+
+def snapshot(model: str) -> str:
+    """For the voice loaders, which take no commit (VoxCPM2, Qwen3-TTS): the folder of a catalogue model at
+    its commit, the same files setup fetched (downloaded when missing). Any other model or folder as given."""
+    rev = revision(model)
+    if rev is None or Path(model).is_dir():
+        return model
+    from huggingface_hub import snapshot_download  # in every environment that loads a model
+
+    return snapshot_download(model, revision=rev)
 # What a generated VoxCPM2 narrator says (about ten seconds, the length a voice sample needs): it is only
 # heard once, to give the narrator its voice. A language with a text here can get a narrator made on the
 # user's computer when it has no sample in voices/ (tools/make_narrator.py).

@@ -31,8 +31,6 @@ os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")  # no usage reports to Hu
 os.environ.setdefault("DISABLE_SAFETENSORS_CONVERSION", "1")
 logging.getLogger("torch.distributed.elastic.multiprocessing.redirects").setLevel(logging.ERROR)  # a note that changes nothing
 
-from huggingface_hub import snapshot_download  # noqa: E402
-
 LANGS = languages.enabled(os.environ)
 REPOS = languages.downloads(LANGS)
 ALIGNERS = {languages.LANGUAGES[lang]["aligner"] for lang in LANGS}
@@ -43,7 +41,7 @@ for at, repo in enumerate(REPOS, 1):
     if repo in ALIGNERS:
         aligners.fetch(repo)  # only the files the server loads (its repository may hold 3.6 GB more)
     else:
-        snapshot_download(repo)
+        languages.snapshot(repo)  # a voice model: the folder the narration worker loads, at its commit
 
 import whisper  # noqa: E402
 

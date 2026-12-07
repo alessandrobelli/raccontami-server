@@ -37,9 +37,11 @@ import queue
 import secrets
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import traceback
+import webbrowser
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -58,11 +60,11 @@ logging.getLogger("torch.distributed.elastic.multiprocessing.redirects").setLeve
 
 from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, UploadFile  # noqa: E402
 
-from . import aligners, awake, banner, connect_window, gpu_share, langmanage, languages, narrate, paths, pipeline, settings, single, tray, unfinished  # noqa: E402
+from . import aligners, awake, banner, cleanup, connect_window, desktopwindow, envs, gpu_share, langmanage, languages, narrate, paths, pipeline, serverwindow, settings, single, tray, unfinished  # noqa: E402
 from .gate import Gate  # noqa: E402
 from .jsonfile import read_json, write_json  # noqa: E402
 from .positions import Positions, valid as valid_position  # noqa: E402
-from .version import LATEST, VERSION  # noqa: E402
+from .version import LATEST, REPORT, VERSION  # noqa: E402
 
 JOBS = DATA / "jobs"
 JOBS.mkdir(parents=True, exist_ok=True)
@@ -74,7 +76,13 @@ def log(msg: str) -> None:
     """One readable line in the server window and in server.log."""
     now = time.localtime()
     line = time.strftime("%H:%M:%S", now) + "  " + msg
-    print(line, flush=True)
+    if desktopwindow.current:  # the real window of a server without a console, as well as the lines below
+        desktopwindow.current.line(time.strftime("%H:%M:%S", now), msg)
+    if serverwindow.current:  # the Windows 95 window (serverwindow.py); server.log below stays plain
+        serverwindow.current.line(time.strftime("%H:%M:%S", now), msg)
+    else:
+        with desktopwindow.quiet():  # in the real window already
+            print(line, flush=True)
     try:
         with open(LOG, "a", encoding="utf-8") as f:
             f.write(time.strftime("%Y-%m-%d ", now) + line + "\n")
@@ -82,10 +90,15 @@ def log(msg: str) -> None:
         pass
 
 
-def log_block(lines: list[str], shown: list[str] | None = None) -> None:
+def log_block(lines: list[str], shown: list[str] | None = None, window: tuple | None = None) -> None:
     """Lines under the last log line, with no time of their own (banner.py): [shown] in the window
-    ([lines] when None), [lines] in server.log, moved under the date there."""
-    print("\n".join(lines if shown is None else shown), flush=True)
+    ([lines] when None), [lines] in server.log, moved under the date there. [window] (title, sections)
+    is what the Windows 95 window draws instead, when there is one."""
+    if serverwindow.current and window:
+        serverwindow.current.block(*window)
+    else:
+        with desktopwindow.quiet():
+            print("\n".join(lines if shown is None else shown), flush=True)
     try:
         with open(LOG, "a", encoding="utf-8") as f:
             f.write("".join(" " * len("2026-01-01 ") + line + "\n" for line in lines))
@@ -426,6 +439,7 @@ async def _lifespan(_app):
     if _lock is None:
         log(f"NOT STARTED: a Raccontami server is already running on {DATA}. Use that one (its icon next to the "
             "clock, or its page); stop it first to start another")
+        single.ring(DATA)  # brings the running one up, if it listens
         raise RuntimeError("a Raccontami server is already running on this data folder")
     import asyncio
 
@@ -444,13 +458,15 @@ async def _lifespan(_app):
     waiting = [j for j in jobs.values() if j.state == "queued"]
     held = [j for j in jobs.values() if j.state == unfinished.HELD]
     # the token is read by somebody at this computer, as in the window; with RACCONTAMI_TOKEN there is no file
+    desk = desktopwindow.current
     icon = tray.start(NAME, work_summary, work_can, hold_everything, continue_everything, stop_server, log, folder=DATA,
-                      connect=lambda: connect_window.facts(for_phone, TOKEN, token_file, code, tray.own_port()))
+                      connect=lambda: connect_window.facts(for_phone, TOKEN, token_file, code, tray.own_port()),
+                      window=desk.show if desk else None, clean_up=clean_up_downloads if narrate.PACKAGED else None)
 
-    def startup(token: str | None) -> list[str]:
-        """The start-up block; [token] None says which file holds it instead."""
+    def startup(token: str | None) -> list:
+        """The start-up block's sections (banner.py); [token] None says which file holds it instead."""
         voices = narrate.voices(DATA)
-        return banner.render([
+        return [
             ("CONNECT THE PHONE   in the app: Settings → Server",
              connect_window.facts(for_phone, token, token_file, code, tray.own_port())),
             ("THIS SERVER", [
@@ -476,15 +492,31 @@ async def _lifespan(_app):
             ("UNFINISHED WORK",
              ([("Resuming", "\n".join(j.label() for j in waiting), "")] if waiting else [])
              + ([("On hold", "\n".join(j.label() for j in held),
-                  "Not worked on. Continue them from the server's page, or start the server in a window to be "
+                  "Not worked on. Continue them from the server's page, or start the server in a console to be "
                   "asked again.")] if held else [])),
-        ])
+        ]
 
-    log(f"Raccontami server {VERSION} is running")
     # the token goes to the window only, never into a log: logs get shared when asking for help.
     # Without a window what is printed ends in a file, so the token is not printed then either.
-    log_block(startup(None), shown=startup(None if HIDDEN else TOKEN))
-    if icon is not None and HIDDEN:  # no window: without a word, a double click would seem to do nothing
+    shown = startup(None if HIDDEN else TOKEN)
+    if serverwindow.current:  # the start-up window first, then the Activity window opens under it
+        serverwindow.current.status = lambda: (work_summary(), tray.own_url())
+        log_block(banner.render(startup(None)), window=(f"Raccontami Server {VERSION}", shown))
+        log(f"Raccontami server {VERSION} is running")
+    else:
+        log(f"Raccontami server {VERSION} is running")
+        log_block(banner.render(startup(None)), shown=banner.render(shown))
+    # a later start from the Start menu or a shortcut shows this server instead of refusing (single.py)
+    single.listen(DATA, desk.show if desk else lambda: webbrowser.open(tray.own_url()))
+    asked = os.environ.get("RACCONTAMI_SHOW_WINDOW") == "1"
+    if desk:  # the real window gets the token (in its fields, never in a log) and what it needs to act
+        desk.status = lambda: (work_summary(), tray.own_url())
+        desk.quit_server, desk.has_icon = stop_server, icon is not None
+        desk.block(f"Raccontami Server {VERSION}", startup(TOKEN))
+        if asked or icon is None:  # without an icon the window is the only way to see and stop the server
+            desk.show()
+    if icon is not None and HIDDEN and not (desk and asked):
+        # no window: without a word, a double click would seem to do nothing
         icon.announce("The server is running. This icon opens its page, shows how to connect the phone, and stops it."
                       + (f" {len(held)} unfinished job(s) are kept on hold: continue them from this icon's menu."
                          if held else ""))
@@ -492,6 +524,8 @@ async def _lifespan(_app):
     stopping.set()  # also on Ctrl+C: a narration that is still being stopped is not written down as failed
     if icon is not None:
         icon.stop()
+    if desk:
+        desk.stop()
 
 
 app = FastAPI(title="Raccontami sync server", version=VERSION, lifespan=_lifespan)
@@ -516,7 +550,11 @@ def health():
             "gpu": _gpu_name(),
             "freeBytes": _free_bytes(),
             "gpuShare": gpu_share.read(GPU_SHARE_FILE),
-            "latestUrl": LATEST,  # for the page's "Check for a newer version": asked only when pressed
+            # for the page's "Check for a newer version", asked only when pressed; a Windows app package is
+            # updated by Windows, so it has no check and the page says updates arrive by themselves
+            "latestUrl": None if narrate.PACKAGED else LATEST,
+            "updatesBySelf": narrate.PACKAGED,
+            "reportUrl": REPORT,  # the page's "Report a problem"
             "queue": work.qsize(), "languages": sorted(pipeline.ALIGN_MODELS),
             "narration": {lang: v.get("label", v["engine"]) for lang, v in narrate.voices(DATA).items()},
             # the voices a narrator can be given, per language (none: one voice only)
@@ -771,6 +809,22 @@ def work_can() -> dict:
             "continue": any(j.state == unfinished.HELD for j in all_jobs)}
 
 
+def clean_up_downloads() -> None:
+    """The icon's "Remove the downloaded programs and models" (Windows app package): the questions in a program of
+    their own, then the removal in another that waits for this server to stop, since it runs from those packages."""
+    pythonw = str(Path(sys.executable).with_name("pythonw.exe"))
+    env = {**os.environ, "PYTHONPATH": str(paths.REPO)}  # the server's own code, not the packages being removed
+    asked = subprocess.run([pythonw, "-m", "raccontami_sync.cleanup", "ask", "--home", str(paths.HOME)], env=env)
+    if asked.returncode not in (cleanup.DOWNLOADS, cleanup.WITH_DATA):
+        return
+    subprocess.Popen([pythonw, "-m", "raccontami_sync.cleanup", "remove", "--home", str(paths.HOME)]
+                     + (["--with-data"] if asked.returncode == cleanup.WITH_DATA else []),
+                     env=env, cwd=str(paths.HOME), close_fds=True,
+                     creationflags=getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+    log("removing the downloaded programs and models, asked from the icon: the server stops first")
+    stop_server()
+
+
 def stop_server() -> None:
     """Stops the server from its icon. A narration in progress is stopped first and left as it is on
     disk ("running"), so the next start asks about it; it is never marked as failed."""
@@ -875,7 +929,8 @@ def remove_language(code: str, body: dict = Body(default={})):
     """Removes a language: its word-timing model and its narrator made here are deleted (in the server's own
     models folder only), and the voice models named in "voices" if no remaining language needs them."""
     enabled = languages.enabled(os.environ)
-    plan = langmanage.remove_plan(code, enabled, narrate.installed_voices(), HUB, MODELS_DIR, DATA, paths.TTS)
+    plan = langmanage.remove_plan(code, enabled, narrate.installed_voices(), HUB, MODELS_DIR, DATA,
+                                  envs.voices_root(paths.HOME, paths.TTS, narrate.PACKAGED))
     if plan["refused"]:
         raise HTTPException(status_code=400, detail=plan["refused"])
     if body.get("dryRun"):  # what the page's question says before anything is deleted
@@ -915,7 +970,8 @@ def _add_language(code: str, description: str) -> None:
             log(f"adding {lang['name']}: making its narrator (a few minutes on the graphics card)")
             done = subprocess.run([narrate._voice_python("voxcpm2"), str(paths.REPO / "tools" / "make_narrator.py"), code,
                                    str(narrator), "--description", description or languages.NARRATOR],
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                                  env=narrate.voice_environ(os.environ, "voxcpm2"))
             if done.returncode != 0:
                 raise RuntimeError(done.stderr.strip().splitlines()[-1] if done.stderr.strip() else "the narrator could not be made")
         _set_languages(languages.enabled(os.environ) + [code])

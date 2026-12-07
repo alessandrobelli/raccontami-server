@@ -47,14 +47,21 @@ def letter_ids(word: str, vocab: dict) -> list[int]:
     return out
 
 
+def load(model_id: str):
+    """(processor, model) of a word-timing model, a model of the catalogue at its fixed commit
+    (languages.REVISIONS). Any CTC model that writes letters (wav2vec2, HuBERT, WavLM) shares wav2vec2's
+    processor. Setup fetches with this and the server loads with it, so they use the same files."""
+    from transformers import AutoModelForCTC, Wav2Vec2Processor
+
+    rev = languages.revision(model_id)
+    return Wav2Vec2Processor.from_pretrained(model_id, revision=rev), AutoModelForCTC.from_pretrained(model_id, revision=rev)
+
+
 def fetch(model_id: str) -> None:
     """Downloads a word-timing model the way the server loads it, so exactly those files are there: its
     repository may also hold copies for other frameworks and a language model the server never uses.
     Loaded once on the processor, only to fetch its files, then dropped."""
-    from transformers import AutoModelForCTC, Wav2Vec2Processor
-
-    Wav2Vec2Processor.from_pretrained(model_id)
-    AutoModelForCTC.from_pretrained(model_id)
+    load(model_id)
 
 
 def align_models(env) -> dict[str, str]:
@@ -102,7 +109,7 @@ def read_files(model_id: str) -> tuple[dict, dict | None]:
 
     def get(name: str) -> dict | None:
         try:
-            return _json(Path(hf_hub_download(model_id, name)))
+            return _json(Path(hf_hub_download(model_id, name, revision=languages.revision(model_id))))
         except LocalEntryNotFoundError as e:  # before EntryNotFoundError: it is one
             raise ConnectionError(str(e)) from e
         except EntryNotFoundError:

@@ -5,7 +5,8 @@
 ;
 ; What it does, in order: checks the NVIDIA driver, asks for the home folder and (on a new install) the
 ; models folder, checks the free space, copies the code and Python, downloads ffmpeg (pinned, SHA-256),
-; then runs install\install.py in a window of its own for the environments and the models (about 35 GB).
+; then runs install\install.py for the environments and the models (about 35 GB): its setup window is a real
+; window (raccontami_sync\setupwindow.py), so the console of the Python running it stays hidden.
 ; It installs for the current user only; only the firewall rule asks for an administrator, through netsh.
 ;
 ; The port is 8765, or the next free one when another program holds 8765 (kept in settings.txt).
@@ -93,14 +94,18 @@ Source: "{#FfmpegUrl}"; DestName: "ffmpeg.7z"; DestDir: "{tmp}\ffmpeg"; External
 
 [Icons]
 Name: "{app}\Raccontami server (no window)"; Filename: "{app}\env\Scripts\pythonw.exe"; Parameters: "-m raccontami_sync.background --home ""{app}"""; WorkingDir: "{app}\raccontami-server"; Comment: "Starts the Raccontami server without a window; its icon next to the clock stops it"
-Name: "{group}\Raccontami server"; Filename: "{app}\env\Scripts\pythonw.exe"; Parameters: "-m raccontami_sync.background --home ""{app}"""; WorkingDir: "{app}\raccontami-server"; Comment: "Starts the Raccontami server without a window; its icon next to the clock stops it"
-Name: "{group}\Raccontami server (with a window)"; Filename: "{app}\start-server.bat"; WorkingDir: "{app}"; Comment: "Starts the Raccontami server in a window that shows how to connect the phone"
+Name: "{group}\Raccontami server"; Filename: "{app}\env\Scripts\pythonw.exe"; Parameters: "-m raccontami_sync.background --home ""{app}"" --window"; WorkingDir: "{app}\raccontami-server"; Comment: "Starts the Raccontami server and opens its window; closing the window leaves it next to the clock"
+Name: "{group}\Raccontami server (console)"; Filename: "{app}\start-server.bat"; WorkingDir: "{app}"; Comment: "Starts the Raccontami server in a console window; closing it stops the server"
 Name: "{group}\Raccontami server folder"; Filename: "{app}"
 Name: "{group}\Uninstall Raccontami server"; Filename: "{uninstallexe}"
 Name: "{userstartup}\Raccontami server"; Filename: "{app}\env\Scripts\pythonw.exe"; Parameters: "-m raccontami_sync.background --home ""{app}"""; WorkingDir: "{app}\raccontami-server"; Tasks: startatlogin
 
+[InstallDelete]
+; the console shortcut's earlier name
+Type: files; Name: "{group}\Raccontami server (with a window).lnk"
+
 [Run]
-Filename: "{app}\start-server.bat"; Description: "Start the server now (its window shows how to connect the phone)"; Flags: postinstall nowait shellexec skipifsilent; Check: InstallSucceeded
+Filename: "{app}\env\Scripts\pythonw.exe"; Parameters: "-m raccontami_sync.background --home ""{app}"" --window"; WorkingDir: "{app}\raccontami-server"; Description: "Start the server now (its window shows how to connect the phone)"; Flags: postinstall nowait skipifsilent; Check: InstallSucceeded
 
 [Code]
 var
@@ -902,10 +907,21 @@ end;
 procedure RunSteps;
 var
   Params, Models, Description: String;
-  Code: Integer;
+  Code, Show: Integer;
 begin
   Params := '-u ' + AddQuotes(ExpandConstant('{app}\raccontami-server\install\install.py')) +
-    ' --home ' + QuoteFolder(ExpandConstant('{app}')) + ' --pause-on-error';
+    ' --home ' + QuoteFolder(ExpandConstant('{app}'));
+  { the steps show in a real window, so the console stays hidden; a dry run only prints, in the console }
+  if Switch('DRYRUN') then
+  begin
+    Params := Params + ' --pause-on-error';
+    Show := SW_SHOWNORMAL;
+  end
+  else
+  begin
+    Params := Params + ' --window';
+    Show := SW_HIDE;
+  end;
   Models := ModelsPage.Values[0];
   if IsNewInstall and (GetEnv('RACCONTAMI_MODELS') = '') and (Models <> '') then
     Params := Params + ' --models ' + QuoteFolder(Models);
@@ -928,12 +944,13 @@ begin
   end;
   if Switch('DRYRUN') then
     Params := Params + ' --dry-run';
-  WizardForm.StatusLabel.Caption := 'Installing the Python packages and the models in the other window (about 35 GB the first time)...';
+  WizardForm.StatusLabel.Caption := 'Installing the Python packages and the models in the setup window (about 35 GB the first time)...';
   Log('install.py ' + Params);
   StepsSucceeded := Exec(ExpandConstant('{app}\tools\python\python.exe'), Params, ExpandConstant('{app}'),
-    SW_SHOWNORMAL, ewWaitUntilTerminated, Code) and (Code = 0);
+    Show, ewWaitUntilTerminated, Code) and (Code = 0);
   if not StepsSucceeded then
-    SuppressibleMsgBox('The installation did not finish: the other window said why. Open this installer again to continue; ' +
+    SuppressibleMsgBox('The installation did not finish: the setup window said why, and ' +
+      ExpandConstant('{app}') + '\setup-log.txt has everything the steps printed. Open this installer again to continue; ' +
       'what is done is kept.', mbError, MB_OK, IDOK);
 end;
 
@@ -1050,6 +1067,7 @@ begin
   DeleteMade(Home + '\tools\ffmpeg');
   DeleteMade(Home + '\pip-cache');
   DeleteMade(Home + '\start-server.bat');
+  DeleteMade(Home + '\setup-log.txt');
   if not DirExists(Home + '\raccontami-server\.git') then
     DeleteMade(Home + '\raccontami-server');
   Models := ModelsFolderNamed(Home);

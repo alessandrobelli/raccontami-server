@@ -1,8 +1,9 @@
 """Narration worker: reads <job>/plan.json and writes one WAV per text piece
 into <job>/pieces/. Runs inside the voice's own Python environment (VoxCPM2
 and Qwen3-TTS need different libraries than the sync server), so it imports
-nothing from this package, except gpu_share.py from this folder, which needs only the standard
-library: with RACCONTAMI_GPU_SHARE_FILE set, it pauses after each piece to keep to that share.
+nothing from this package, except two files from this folder that need only the standard library:
+gpu_share.py (with RACCONTAMI_GPU_SHARE_FILE set, it pauses after each piece to keep to that share) and
+languages.py (the voice model at the commit setup fetched).
 
 Pieces already on disk are skipped, so a job interrupted by a restart or a
 power cut continues where it stopped. Each piece is written to a temporary
@@ -75,10 +76,12 @@ def plausible(seconds: float, text: str) -> bool:
 
 class VoxCPM2Voice:
     def __init__(self, cfg: dict):
+        from languages import snapshot  # this folder is first on the path of a script run by its path
         from voxcpm import VoxCPM
 
         self.ref = cfg["voice"]
-        self.model = VoxCPM.from_pretrained(cfg.get("model", "openbmb/VoxCPM2"), load_denoiser=False, optimize=True)
+        self.model = VoxCPM.from_pretrained(snapshot(cfg.get("model", "openbmb/VoxCPM2")), load_denoiser=False,
+                                            optimize=True)
         self.sr = self.model.tts_model.sample_rate
         for _ in range(2):  # compiles the model; minutes the first time, then cached on disk
             self.model.generate(text="Prova di riscaldamento.", reference_wav_path=self.ref)
@@ -91,9 +94,10 @@ class VoxCPM2Voice:
 class QwenVoice:
     def __init__(self, cfg: dict):
         from faster_qwen3_tts import FasterQwen3TTS
+        from languages import snapshot
 
         self.speaker, self.language = cfg["speaker"], cfg["language"]
-        self.model = FasterQwen3TTS.from_pretrained(cfg.get("model", "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"))
+        self.model = FasterQwen3TTS.from_pretrained(snapshot(cfg.get("model", "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice")))
         self.sr = 24000
         self.speak("Warm-up.")
 

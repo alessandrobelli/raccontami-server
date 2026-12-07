@@ -5,6 +5,7 @@ handled with ntpath, so these run on any system."""
 
 import http.server
 import importlib.util
+import ntpath
 import socket
 import sys
 import threading
@@ -200,7 +201,7 @@ class UnchangedPackagesTest(unittest.TestCase):
                             langs=["en"], read=lambda p: stamps.get(p))
 
     def packages(self, steps):
-        return [s for s in steps if "-r" in s.argv]
+        return [s for s in steps if s.stamp]
 
     def test_packages_are_installed_when_nothing_was_recorded(self):
         self.assertEqual(2, len(self.packages(self.plan({}))))
@@ -214,6 +215,41 @@ class UnchangedPackagesTest(unittest.TestCase):
         steps = self.plan({})
         stamps = {s.stamp[0]: "old" for s in self.packages(steps)}
         self.assertEqual(2, len(self.packages(self.plan(stamps))))
+
+
+class LockedPackagesTest(unittest.TestCase):
+    """Every install gets the same packages: each environment from its Windows lock, checked against hashes."""
+
+    REPO = HOME + "\\raccontami-server"
+
+    def steps(self):
+        return install.plan(HOME, self.REPO, "py", False, False, exists=lambda p: True, langs=["en", "it"],
+                            read=lambda p: None)
+
+    def torch(self):
+        return next(s for s in self.steps() if s.label.startswith("PyTorch"))
+
+    def locks(self):
+        return [s.argv[s.argv.index("-r") + 1] for s in self.steps() if s.stamp]
+
+    def test_pytorch_is_installed_from_its_lock(self):
+        argv = self.torch().argv
+        self.assertEqual(self.REPO + "\\" + install.TORCH_LOCK, argv[argv.index("-r") + 1])
+
+    def test_pytorch_is_checked_against_its_hashes(self):
+        self.assertIn("--require-hashes", self.torch().argv)
+
+    def test_pytorch_brings_nothing_else(self):  # what it needs is in each environment's lock, at its versions
+        self.assertIn("--no-deps", self.torch().argv)
+
+    def test_each_environment_installs_its_own_lock(self):
+        self.assertEqual(sorted(self.REPO + "\\" + f for f in ("requirements-lock-windows.txt",
+                                                                "requirements-qwen-lock-windows.txt",
+                                                                "requirements-voxcpm-lock-windows.txt")),
+                         sorted(self.locks()))
+
+    def test_the_packages_are_checked_against_their_hashes(self):
+        self.assertTrue(all("--require-hashes" in s.argv for s in self.steps() if s.stamp))
 
 
 class UntickedLanguagesTest(unittest.TestCase):
@@ -295,14 +331,128 @@ class PlanTest(unittest.TestCase):
         self.assertNotIn([HOME + "\\tools\\python\\python.exe", "-m", "venv", HOME + "\\env"], [s.argv for s in steps])
 
     def test_pytorch_is_installed_only_when_the_check_fails(self):
-        torch = [s for s in self.plan() if "torch==2.11.0" in s.argv][0]
+        torch = [s for s in self.plan() if s.label.startswith("PyTorch")][0]
         self.assertIsNotNone(torch.unless)
+
+    def test_every_pip_step_reports_its_download_progress(self):  # the setup window draws its bar from it
+        pips = [s.argv for s in self.plan() if "pip" in s.argv]
+        self.assertTrue(pips and all(a[a.index("--progress-bar") + 1] == "raw" for a in pips))
+
+    def test_no_pip_step_is_quiet(self):  # -q also hides the progress lines
+        self.assertFalse(any("-q" in s.argv for s in self.plan()))
 
     def test_skip_models_leaves_out_the_download(self):
         self.assertFalse(any("prefetch.py" in a for s in self.plan(skip_models=True) for a in s.argv))
 
     def test_phone_models_are_built_only_when_asked_for(self):
         self.assertFalse(any("export_phone_model.py" in a for s in self.plan() for a in s.argv))
+
+
+class PackagedPlanTest(unittest.TestCase):
+    """In a Windows app package each environment is a folder of packages (raccontami_sync/envs.py)."""
+
+    PY = "C:\\Program Files\\WindowsApps\\Raccontami\\python\\python.exe"
+
+    def plan(self, stamps=None, **kw):
+        args = dict(home=HOME, repo=HOME + "\\raccontami-server", python=self.PY, skip_models=False,
+                    phone_models=False, packaged=True)
+        args.update(kw)
+        stamps = stamps or {}
+        return install.plan(exists=lambda p: False, read=lambda p: stamps.get(p), **args)
+
+    def pips(self, **kw):
+        return [s for s in self.plan(**kw) if "pip" in s.argv]
+
+    def test_no_venv_is_made(self):
+        self.assertFalse(any("venv" in s.argv for s in self.plan()))
+
+    def test_one_pip_run_per_environment(self):
+        self.assertEqual(3, len(self.pips()))
+
+    def test_pytorch_and_the_environment_lock_go_in_together(self):
+        argv = self.pips()[0].argv
+        self.assertEqual([install.TORCH_LOCK, install.lock_name("requirements.txt")],
+                         [ntpath.basename(argv[i + 1]) for i, a in enumerate(argv) if a == "-r"])
+
+    def test_the_packages_go_into_a_fresh_folder(self):
+        argv = self.pips()[0].argv
+        self.assertEqual(HOME + "\\packages\\server.new", argv[argv.index("--target") + 1])
+
+    def test_the_fresh_folder_replaces_the_environment(self):
+        self.assertEqual(HOME + "\\packages\\server", self.pips()[0].into)
+
+    def test_every_package_is_hash_checked(self):
+        self.assertTrue(all("--require-hashes" in s.argv for s in self.pips()))
+
+    def test_the_package_python_runs_pip(self):
+        self.assertTrue(all(s.argv[0] == self.PY for s in self.pips()))
+
+    def test_an_environment_whose_locks_did_not_change_is_skipped(self):
+        first = self.pips()[0]
+        self.assertEqual(2, len(self.pips(stamps={first.stamp[0]: first.stamp[1]})))
+
+    def test_the_stamp_is_in_the_environment_folder(self):
+        self.assertEqual(HOME + "\\packages\\server\\.raccontami-packages", self.pips()[0].stamp[0])
+
+    def test_the_models_download_runs_with_the_server_packages(self):
+        models = [s for s in self.plan() if any("prefetch.py" in a for a in s.argv)][0]
+        self.assertEqual("server", models.environment)
+
+    def test_a_narrator_is_made_with_the_voxcpm_packages(self):
+        made = [s for s in self.plan(langs=["tr"], samples=set()) if any("make_narrator.py" in a for a in s.argv)][0]
+        self.assertEqual("env-a", made.environment)
+
+    def ffmpeg(self, **kw):
+        return [s for s in self.plan(**kw) if any("get_ffmpeg.py" in a for a in s.argv)]
+
+    def test_ffmpeg_is_downloaded_into_the_packages_folder(self):
+        self.assertEqual(HOME + "\\packages\\ffmpeg", self.ffmpeg()[0].argv[-1])
+
+    def test_ffmpeg_is_checked_against_its_pinned_hash(self):
+        self.assertIn(install.FFMPEG_SHA256, self.ffmpeg()[0].argv)
+
+    def test_ffmpeg_already_at_its_pinned_version_is_skipped(self):
+        step = self.ffmpeg()[0]
+        self.assertEqual([], self.ffmpeg(stamps={step.stamp[0]: step.stamp[1]}))
+
+    def test_the_exe_install_downloads_no_ffmpeg_in_its_setup(self):
+        steps = install.plan(HOME, HOME, "py", False, False, exists=lambda p: False)
+        self.assertFalse(any("get_ffmpeg.py" in a for s in steps for a in s.argv))
+
+
+class SwapInTest(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.root = Path(tempfile.mkdtemp())
+
+    def test_the_fresh_folder_takes_the_place_of_the_old_one(self):
+        (self.root / "env.new").mkdir()
+        (self.root / "env.new" / "new.txt").write_text("n", encoding="utf-8")
+        (self.root / "env").mkdir()
+        install.swap_in(str(self.root / "env.new"), str(self.root / "env"))
+        self.assertTrue((self.root / "env" / "new.txt").exists())
+
+    def test_nothing_of_the_old_folder_is_left(self):
+        (self.root / "env.new").mkdir()
+        (self.root / "env").mkdir()
+        (self.root / "env" / "old.txt").write_text("o", encoding="utf-8")
+        install.swap_in(str(self.root / "env.new"), str(self.root / "env"))
+        self.assertFalse((self.root / "env" / "old.txt").exists())
+
+    def test_a_first_install_has_no_old_folder(self):
+        (self.root / "env.new").mkdir()
+        install.swap_in(str(self.root / "env.new"), str(self.root / "env"))
+        self.assertFalse((self.root / "env.new").exists())
+
+    def test_a_folder_that_cannot_be_deleted_loses_its_stamp(self):
+        from unittest import mock
+        (self.root / "env.new").mkdir()
+        (self.root / "env").mkdir()
+        (self.root / "env" / install.envs.STAMP).write_text("print", encoding="utf-8")
+        with mock.patch.object(install.shutil, "rmtree", side_effect=PermissionError):
+            with self.assertRaises(PermissionError):
+                install.swap_in(str(self.root / "env.new"), str(self.root / "env"))
+        self.assertFalse((self.root / "env" / install.envs.STAMP).exists())
 
 
 class EnvironmentTest(unittest.TestCase):
@@ -343,6 +493,60 @@ class ServerRunningTest(unittest.TestCase):
 
     def test_another_program_on_the_port_is_not_taken_for_one(self):
         self.assertFalse(install.raccontami_answers(self.serve(b'{"app": "something else"}')))
+
+
+@unittest.skipUnless(sys.platform == "win32", "install.py runs on Windows: its home folder is a Windows path")
+class StepsRunTest(unittest.TestCase):
+    """The step loop itself, with small fake steps in a throwaway home folder (plain output: not a console)."""
+
+    def run_steps(self, *steps, extra=()):
+        import contextlib
+        import functools
+        import io
+        import shutil
+        import tempfile
+        from unittest import mock
+        home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, home, True)
+        out = io.StringIO()
+        quick = functools.partial(install.setupwindow.Window, linger=0.1)  # no pause after the last step
+        with mock.patch.object(install, "plan", return_value=list(steps)), \
+                mock.patch.object(install, "port_in_use", return_value=False), \
+                mock.patch.object(install.setupwindow, "Window", quick), contextlib.redirect_stdout(out):
+            code = install.main(["--home", home, "--languages", "en", *extra])
+        log = (Path(home) / install.LOG).read_text(encoding="utf-8")
+        return code, out.getvalue(), log
+
+    def step(self, label, code, unless=None):
+        return install.Step(label, [sys.executable, "-c", code], unless=[sys.executable, "-c", unless] if unless else None)
+
+    def test_the_real_window_runs_the_steps_too(self):  # with no desktop it runs them plain, which passes as well
+        self.assertEqual(0, self.run_steps(self.step("Say hello", "print('hello')"), extra=["--window"])[0])
+
+    def test_in_the_real_window_a_steps_output_still_goes_to_the_log(self):
+        log = self.run_steps(self.step("Say hello", "print('hello from the step')"), extra=["--window"])[2]
+        self.assertIn("hello from the step", log)
+
+    def test_a_good_step_ends_with_done(self):
+        self.assertEqual(0, self.run_steps(self.step("Say hello", "print('hello')"))[0])
+
+    def test_what_a_step_prints_goes_to_the_log(self):
+        self.assertIn("hello from the step", self.run_steps(self.step("Say hello", "print('hello from the step')"))[2])
+
+    def test_a_step_already_there_is_skipped(self):
+        log = self.run_steps(self.step("Already made", "raise SystemExit(3)", unless="pass"))[2]
+        self.assertIn("-- already there", log)
+
+    def test_a_failed_step_stops_the_install(self):
+        self.assertEqual(1, self.run_steps(self.step("Break", "raise SystemExit(2)"), self.step("Never", "print(1)"))[0])
+
+    def test_a_failure_names_the_step(self):
+        out = self.run_steps(self.step("Break", "print('ERROR: no such version'); raise SystemExit(2)"))[1]
+        self.assertIn("This step failed: Break", out)
+
+    def test_a_failure_names_the_log(self):
+        out = self.run_steps(self.step("Break", "raise SystemExit(2)"))[1]
+        self.assertIn("Everything it printed is in", out)
 
 
 if __name__ == "__main__":

@@ -20,6 +20,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from raccontami_sync import languages  # noqa: E402
 from raccontami_sync.paths import MODELS, ONNX, model_homes  # noqa: E402
 
 os.environ.update(model_homes(os.environ, MODELS))
@@ -32,8 +33,9 @@ from transformers import Wav2Vec2ForCTC, Wav2Vec2Processor  # noqa: E402
 def main(model_id: str, out: Path):
     out.mkdir(parents=True, exist_ok=True)
     name = model_id.split("/")[-1]
-    proc = Wav2Vec2Processor.from_pretrained(model_id)
-    model = Wav2Vec2ForCTC.from_pretrained(model_id).eval()
+    rev = languages.revision(model_id)  # a model of the catalogue at the commit the server loads
+    proc = Wav2Vec2Processor.from_pretrained(model_id, revision=rev)
+    model = Wav2Vec2ForCTC.from_pretrained(model_id, revision=rev).eval()
     fp32 = out / f"{name}.fp32.onnx"
     dummy = torch.zeros(1, 16000 * 5)
     torch.onnx.export(
