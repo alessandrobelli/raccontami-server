@@ -5,6 +5,7 @@ handled with ntpath, so these run on any system."""
 
 import http.server
 import importlib.util
+import ntpath
 import socket
 import sys
 import threading
@@ -371,7 +372,7 @@ class PackagedPlanTest(unittest.TestCase):
     def test_pytorch_and_the_environment_lock_go_in_together(self):
         argv = self.pips()[0].argv
         self.assertEqual([install.TORCH_LOCK, install.lock_name("requirements.txt")],
-                         [Path(argv[i + 1]).name for i, a in enumerate(argv) if a == "-r"])
+                         [ntpath.basename(argv[i + 1]) for i, a in enumerate(argv) if a == "-r"])
 
     def test_the_packages_go_into_a_fresh_folder(self):
         argv = self.pips()[0].argv
