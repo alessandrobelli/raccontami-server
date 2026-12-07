@@ -270,13 +270,21 @@ def ask_home(suggested: str, from_exe: bool = False) -> str | None:
     return folder if pressed and folder else None
 
 
-def ask_download(labels: list[str]) -> bool:
-    pressed, _ = _window(
-        "Raccontami server: setup",
-        "Before the server can work it needs some parts that are too big to come with it. They are downloaded "
-        f"once, from {SOURCES}, each at a fixed version that is checked before it is used. This takes a while "
-        "(about 35 GB the first time); the server starts by itself when it is done.",
-        rows=downloads(labels), yes="Download", no="Not now")
+def download_text(home: str, read=remembered) -> str:
+    """The words above the list: the whole download the first time; after an update, only what changed
+    is listed, so the first time's size would be wrong."""
+    if read(Path(home) / envs.PACKAGES / SETUP_DONE) is None:
+        return ("Before the server can work it needs some parts that are too big to come with it. They are "
+                f"downloaded once, from {SOURCES}, each at a fixed version that is checked before it is used. "
+                "This takes a while (about 35 GB the first time); the server starts by itself when it is done.")
+    return ("This version of the server needs the parts below. What is already downloaded and has not changed "
+            f"is kept, so this is much less than the first time. They come from {SOURCES}, each at a fixed "
+            "version that is checked before it is used; the server starts by itself when it is done.")
+
+
+def ask_download(home: str, labels: list[str]) -> bool:
+    pressed, _ = _window("Raccontami server: setup", download_text(home), rows=downloads(labels),
+                         yes="Download", no="Not now")
     return pressed
 
 
@@ -308,7 +316,7 @@ def main(argv=None) -> int:
             tell(problem)
             return 1
         steps = install.plan(home, str(REPO), sys.executable, False, False, langs=langs, packaged=True)
-        if not ask_download([s.label for s in steps]):
+        if not ask_download(home, [s.label for s in steps]):
             return 1
         if install.main(["--home", home, "--window"]) != 0:
             return 1

@@ -114,5 +114,17 @@ class SetupDoneTest(unittest.TestCase):
         self.assertFalse(firststart.setup_done(self.home, ["en", "it"]))
 
 
+class DownloadTextTest(unittest.TestCase):
+    def setUp(self):
+        self.home = tempfile.mkdtemp()
+
+    def test_the_first_setup_says_how_much_it_downloads(self):
+        self.assertIn("35 GB", firststart.download_text(self.home))
+
+    def test_an_update_does_not_announce_the_whole_download(self):
+        firststart.remember(Path(self.home) / "packages" / firststart.SETUP_DONE, "an older setup")
+        self.assertNotIn("35 GB", firststart.download_text(self.home))
+
+
 if __name__ == "__main__":
     unittest.main()

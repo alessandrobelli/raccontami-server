@@ -71,6 +71,7 @@ The same server can be built as a Windows app package: `installer\build-package.
 `installer\build.ps1`, whose Python it reuses). The package holds only Python and the server's code; at
 its first start the server asks for a data folder, checks the graphics card, lists what it downloads
 (its packages, ffmpeg and the models, each at a fixed version) and sets itself up there.
+The *Windows installer* workflow builds it too, unsigned, and keeps it as a download of the run.
 
 To install a build on a PC it has to be signed with a certificate the PC trusts, whose subject is the
 package's `-Publisher`; keep the certificate and its password outside this repository. Use a scratch
@@ -81,7 +82,8 @@ use. Then check, in this order:
    else the drive with the most free space), the list of downloads, the setup window, and the server
    starting by itself. A narration works, and its encoder is the package's own
    `<data folder>\packages\ffmpeg\ffmpeg.exe` (Task Manager, Details, the command line column).
-2. **Second start:** no windows before the server's own.
+2. **Second start:** no windows before the server's own. Started again while it runs (Start menu), it
+   brings up the running server's window instead of starting another.
 3. **Update:** a build with a higher version installed over it. Stop the server first. A start after it
    runs no setup unless the version, the languages, a lock file or ffmpeg's pin changed.
 4. **The icon's menu:** *Report a problem* opens GitHub; *Remove the downloaded programs and models*

@@ -41,6 +41,7 @@ import sys
 import threading
 import time
 import traceback
+import webbrowser
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -438,6 +439,7 @@ async def _lifespan(_app):
     if _lock is None:
         log(f"NOT STARTED: a Raccontami server is already running on {DATA}. Use that one (its icon next to the "
             "clock, or its page); stop it first to start another")
+        single.ring(DATA)  # brings the running one up, if it listens
         raise RuntimeError("a Raccontami server is already running on this data folder")
     import asyncio
 
@@ -504,6 +506,8 @@ async def _lifespan(_app):
     else:
         log(f"Raccontami server {VERSION} is running")
         log_block(banner.render(startup(None)), shown=banner.render(shown))
+    # a later start from the Start menu or a shortcut shows this server instead of refusing (single.py)
+    single.listen(DATA, desk.show if desk else lambda: webbrowser.open(tray.own_url()))
     asked = os.environ.get("RACCONTAMI_SHOW_WINDOW") == "1"
     if desk:  # the real window gets the token (in its fields, never in a log) and what it needs to act
         desk.status = lambda: (work_summary(), tray.own_url())

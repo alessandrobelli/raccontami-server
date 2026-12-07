@@ -4,6 +4,8 @@ name: Windows installer
 # scans it with Microsoft Defender's on-demand scanner, and keeps it as a download of this run.
 # It does not publish it: the release file is replaced by hand, after a test install on a clean PC.
 # A file scan only finds known signatures; it would not catch a behaviour detection (see docs/installer-test.md).
+# It also builds the same server as a Windows app package (installer\build-package.ps1, unsigned, the local
+# identity) from the Python the installer build assembled, and keeps it as a third download.
 #
 # Signing (README, "Code signing policy"): a run started by hand on main ("Run workflow") also sends the
 # installer to SignPath, waits up to an hour for a person to approve it there, checks the signature and keeps
@@ -73,6 +75,22 @@ jobs:
         with:
           name: SHA256
           path: installer/output/SHA256.txt
+          if-no-files-found: error
+
+      - name: Build the Windows app package (unsigned)
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-package.ps1
+          if ($LASTEXITCODE) { throw "The package build failed ($LASTEXITCODE)" }
+          $msix = Get-ChildItem installer\output\*.msix | Select-Object -First 1
+          if (-not $msix) { throw "No package was made" }
+          "$($msix.Name): $([math]::Round($msix.Length / 1MB)) MB, SHA-256 $((Get-FileHash $msix.FullName).Hash)"
+
+      - name: Keep the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Raccontami-Server-package
+          path: installer/output/*.msix
           if-no-files-found: error
 
       # ---- signing, on a run started by hand on main only (see the top of this file)

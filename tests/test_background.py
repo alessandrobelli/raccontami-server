@@ -1,6 +1,8 @@
 """Run from the repository root with:  python -m unittest discover tests"""
 
+import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -27,6 +29,52 @@ class SingleTest(unittest.TestCase):
         lock = single.take(self.data)
         self.addCleanup(lock.close)
         self.assertIsNotNone(lock)
+
+
+
+@unittest.skipUnless(os.name == "nt", "the signal is a Windows event")
+class ShowRunningTest(unittest.TestCase):
+    def setUp(self):
+        self.data = Path(tempfile.mkdtemp())
+
+    def test_without_a_running_server_nobody_is_asked(self):
+        self.assertFalse(single.ring(self.data))
+
+    def test_the_running_server_is_asked_to_show_itself(self):
+        shown = threading.Event()
+        single.listen(self.data, shown.set)
+        single.ring(self.data)
+        self.assertTrue(shown.wait(5))
+
+    def test_a_server_on_another_folder_is_not_asked(self):
+        shown = threading.Event()
+        single.listen(self.data, shown.set)
+        single.ring(Path(tempfile.mkdtemp()))
+        self.assertFalse(shown.wait(0.5))
+
+
+class RunningElsewhereTest(unittest.TestCase):
+    def setUp(self):
+        self.data = Path(tempfile.mkdtemp())
+
+    def test_a_free_folder_starts_a_server(self):
+        self.assertFalse(background.running_elsewhere(self.data, ring=lambda d: True))
+
+    def test_a_free_folder_is_left_free_for_the_server(self):
+        background.running_elsewhere(self.data, ring=lambda d: True)
+        lock = single.take(self.data)
+        self.addCleanup(lock.close)
+        self.assertIsNotNone(lock)
+
+    def test_a_held_folder_shows_the_running_server_instead(self):
+        lock = single.take(self.data)
+        self.addCleanup(lock.close)
+        self.assertTrue(background.running_elsewhere(self.data, ring=lambda d: True))
+
+    def test_a_running_server_that_cannot_be_asked_gets_the_old_message(self):
+        lock = single.take(self.data)
+        self.addCleanup(lock.close)
+        self.assertFalse(background.running_elsewhere(self.data, ring=lambda d: False))
 
 
 class FailureTextTest(unittest.TestCase):
