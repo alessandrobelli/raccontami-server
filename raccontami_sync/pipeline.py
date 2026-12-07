@@ -20,7 +20,7 @@ import numpy as np
 import torch
 import torchaudio.functional as AF
 
-from .aligners import align_models, letter_ids
+from .aligners import align_models, letter_ids, load
 from .gpu_share import Pacer
 from .matcher import match
 from .textnorm import norm_parts
@@ -107,12 +107,9 @@ class Models:
 
 class Aligner:
     def __init__(self, model_id: str):
-        # any CTC model that writes letters (wav2vec2, HuBERT, WavLM): they share wav2vec2's processor
-        from transformers import AutoModelForCTC, Wav2Vec2Processor
-
         self.model_id = model_id
-        self.proc = Wav2Vec2Processor.from_pretrained(model_id)
-        self.model = AutoModelForCTC.from_pretrained(model_id).to("cuda").eval()
+        self.proc, model = load(model_id)  # at the commit setup fetched (aligners.load)
+        self.model = model.to("cuda").eval()
         self.vocab = self.proc.tokenizer.get_vocab()
         self.blank = self.proc.tokenizer.pad_token_id
         self.sep = self.vocab.get("|")

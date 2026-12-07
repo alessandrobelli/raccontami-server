@@ -1,11 +1,14 @@
 """Run from the repository root with:  python -m unittest discover tests"""
 
 import json
+import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from raccontami_sync import aligners
+from raccontami_sync import aligners, languages
 
 LETTERS = {"<pad>": 0, "<s>": 1, "</s>": 2, "<unk>": 3, "|": 4, **{c: 5 + i for i, c in enumerate("abcdefghij'")}}
 CTC = {"architectures": ["Wav2Vec2ForCTC"]}
@@ -72,6 +75,65 @@ class ReadFilesTest(unittest.TestCase):
         d = Path(tempfile.mkdtemp())
         (d / "config.json").write_text(json.dumps(CTC), encoding="utf-8")
         self.assertIsNone(aligners.read_files(str(d))[1])
+
+
+class _Recorder:
+    """Stands in for a transformers loader or hf_hub_download: notes the commit each call asks for."""
+
+    def __init__(self, result=None):
+        self.revisions, self.result = [], result
+
+    def from_pretrained(self, model_id, revision=None):
+        self.revisions.append(revision)
+
+    def __call__(self, model_id, name, revision=None):
+        self.revisions.append(revision)
+        return self.result
+
+
+def _fake_transformers(rec):
+    return {"transformers": types.SimpleNamespace(AutoModelForCTC=rec, Wav2Vec2Processor=rec)}
+
+
+def _fake_hub(download):
+    class Missing(Exception):
+        pass
+
+    errors = types.SimpleNamespace(EntryNotFoundError=Missing, LocalEntryNotFoundError=type("Local", (Missing,), {}),
+                                   RepositoryNotFoundError=type("NoRepo", (Exception,), {}))
+    return {"huggingface_hub": types.SimpleNamespace(hf_hub_download=download), "huggingface_hub.errors": errors}
+
+
+class PinnedTest(unittest.TestCase):
+    """Setup fetches and the server loads a word-timing model at the same fixed commit."""
+
+    EN = "facebook/wav2vec2-large-960h-lv60-self"
+
+    def test_a_catalogue_model_loads_at_its_commit(self):
+        rec = _Recorder()
+        with mock.patch.dict(sys.modules, _fake_transformers(rec)):
+            aligners.load(self.EN)
+        self.assertEqual([languages.revision(self.EN)] * 2, rec.revisions)
+
+    def test_fetching_loads_the_same_way(self):
+        rec = _Recorder()
+        with mock.patch.dict(sys.modules, _fake_transformers(rec)):
+            aligners.fetch(self.EN)
+        self.assertEqual([languages.revision(self.EN)] * 2, rec.revisions)
+
+    def test_a_model_the_user_chose_loads_from_its_repository(self):
+        rec = _Recorder()
+        with mock.patch.dict(sys.modules, _fake_transformers(rec)):
+            aligners.load("someone/their-own-model")
+        self.assertEqual([None, None], rec.revisions)
+
+    def test_its_files_are_read_at_its_commit(self):
+        d = Path(tempfile.mkdtemp())
+        (d / "file.json").write_text(json.dumps(CTC), encoding="utf-8")
+        rec = _Recorder(result=str(d / "file.json"))
+        with mock.patch.dict(sys.modules, _fake_hub(rec)):
+            aligners.read_files(self.EN)
+        self.assertEqual([languages.revision(self.EN)] * 2, rec.revisions)
 
 
 class CheckTest(unittest.TestCase):

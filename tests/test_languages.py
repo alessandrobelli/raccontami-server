@@ -1,6 +1,10 @@
 """Run from the repository root with:  python -m unittest discover tests"""
 
+import re
+import sys
+import types
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from raccontami_sync import aligners, languages
@@ -146,6 +150,34 @@ class LettersTest(unittest.TestCase):
 
     def test_a_letter_with_no_match_is_left_out(self):
         self.assertEqual([4], aligners.letter_ids("a中", self.VOCAB))
+
+
+class RevisionTest(unittest.TestCase):
+    """Every install fetches and loads the same files: each model of the catalogue at a fixed commit."""
+
+    CATALOGUE = ({v["aligner"] for v in languages.LANGUAGES.values()}
+                 | {v["repo"] for v in languages.VOICE_MODELS.values()})
+
+    def test_every_model_of_the_catalogue_has_a_commit(self):
+        self.assertEqual([], sorted(m for m in self.CATALOGUE
+                                    if not re.fullmatch(r"[0-9a-f]{40}", languages.revision(m) or "")))
+
+    def test_no_commit_is_left_for_a_model_that_left_the_catalogue(self):
+        self.assertEqual(set(), set(languages.REVISIONS) - self.CATALOGUE)
+
+    def test_a_model_the_user_chose_follows_its_repository(self):
+        self.assertIsNone(languages.revision("someone/their-own-model"))
+
+
+    def test_a_voice_model_is_loaded_from_its_commits_folder(self):
+        asked = []
+        hub = types.SimpleNamespace(snapshot_download=lambda repo, revision=None: asked.append(revision) or "folder")
+        with mock.patch.dict(sys.modules, {"huggingface_hub": hub}):
+            languages.snapshot("openbmb/VoxCPM2")
+        self.assertEqual([languages.revision("openbmb/VoxCPM2")], asked)
+
+    def test_a_voice_model_the_user_chose_is_passed_on_as_it_is(self):
+        self.assertEqual("someone/their-voice", languages.snapshot("someone/their-voice"))
 
 
 if __name__ == "__main__":

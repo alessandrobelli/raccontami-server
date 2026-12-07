@@ -45,7 +45,7 @@ def main(argv=None) -> int:
     if args.seed is not None:
         torch.manual_seed(args.seed)
     print(f"Making a narrator for {languages.name(args.lang)} (a few minutes the first time)...", flush=True)
-    model = VoxCPM.from_pretrained("openbmb/VoxCPM2", load_denoiser=False)
+    model = VoxCPM.from_pretrained(languages.snapshot("openbmb/VoxCPM2"), load_denoiser=False)  # the commit setup fetched
     # a description in brackets before the text makes VoxCPM2 design the voice (no sample to copy)
     wav = model.generate(text=f"({args.description}){languages.SAMPLE_TEXT[args.lang]}")
     out = Path(args.out)
