@@ -25,6 +25,31 @@ class SuggestedHomeTest(unittest.TestCase):
         self.assertEqual(str(Path.home() / "raccontami"), firststart.suggested_home([]))
 
 
+class ExeHomeTest(unittest.TestCase):
+    """A folder the .exe installer set up: its stories, narrations and paired phones carry over."""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+
+    def with_data(self):
+        (self.home / "server-data").mkdir()
+        return self.home
+
+    def test_the_folder_the_exe_registered_is_found(self):
+        self.with_data()
+        self.assertEqual(str(self.home), firststart.exe_home(lambda: str(self.home) + "\\", default=Path("Z:/none")))
+
+    def test_a_registered_folder_without_server_data_is_not_offered(self):
+        self.assertIsNone(firststart.exe_home(lambda: str(self.home), default=Path("Z:/none")))
+
+    def test_without_a_registered_folder_the_exe_default_is_looked_at(self):
+        self.with_data()
+        self.assertEqual(str(self.home), firststart.exe_home(lambda: None, default=self.home))
+
+    def test_with_no_exe_install_nothing_is_offered(self):
+        self.assertIsNone(firststart.exe_home(lambda: None, default=self.home))
+
+
 class RememberedTest(unittest.TestCase):
     def setUp(self):
         self.file = Path(tempfile.mkdtemp()) / "Raccontami" / "home.txt"
@@ -75,6 +100,14 @@ class SetupDoneTest(unittest.TestCase):
     def test_a_finished_setup_is_not_run_again(self):
         firststart.remember(Path(self.home) / "packages" / firststart.SETUP_DONE, firststart.setup_print(["en", "it"]))
         self.assertTrue(firststart.setup_done(self.home, ["it", "en"]))
+
+    def test_a_new_pinned_download_runs_the_setup_again(self):
+        done = Path(self.home) / "packages" / firststart.SETUP_DONE
+        firststart.remember(done, firststart.setup_print(["it"], pins=["ffmpeg 9.0.2"]))
+        self.assertFalse(firststart.setup_done(self.home, ["it"], pins=["ffmpeg 9.1"]))
+
+    def test_the_download_text_names_where_ffmpeg_comes_from(self):
+        self.assertIn("github.com", firststart.SOURCES)
 
     def test_other_languages_run_the_setup_again(self):
         firststart.remember(Path(self.home) / "packages" / firststart.SETUP_DONE, firststart.setup_print(["en"]))

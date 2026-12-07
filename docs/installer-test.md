@@ -64,3 +64,31 @@ install runs, which needs the disk space and the time.
 `installer\build.ps1 -Iscc <path to ISCC.exe>` builds it locally (Inno Setup 6.7.4). The *Windows
 installer* workflow on GitHub builds the same file on a clean Windows machine, scans it with
 Defender's file scanner, and keeps it with its SHA-256 as a download of the run.
+
+## The Windows app package (MSIX)
+
+The same server can be built as a Windows app package: `installer\build-package.ps1` (after
+`installer\build.ps1`, whose Python it reuses). The package holds only Python and the server's code; at
+its first start the server asks for a data folder, checks the graphics card, lists what it downloads
+(its packages, ffmpeg and the models, each at a fixed version) and sets itself up there.
+
+To install a build on a PC it has to be signed with a certificate the PC trusts, whose subject is the
+package's `-Publisher`; keep the certificate and its password outside this repository. Use a scratch
+data folder and another port in its `settings.txt` (for example 8799), never the folder of a server in
+use. Then check, in this order:
+
+1. **First start:** the folder window (it suggests the folder of a server installed with the `.exe`,
+   else the drive with the most free space), the list of downloads, the setup window, and the server
+   starting by itself. A narration works, and its encoder is the package's own
+   `<data folder>\packages\ffmpeg\ffmpeg.exe` (Task Manager, Details, the command line column).
+2. **Second start:** no windows before the server's own.
+3. **Update:** a build with a higher version installed over it. Stop the server first. A start after it
+   runs no setup unless the version, the languages, a lock file or ffmpeg's pin changed.
+4. **The icon's menu:** *Report a problem* opens GitHub; *Remove the downloaded programs and models*
+   asks twice (the downloads, then the stories) and frees the space after the server stopped.
+5. **Uninstall** (Settings, Apps): the package, its firewall rule and its startup entry go; the data
+   folder stays. Installed again, it asks for the folder; the same folder starts with no setup.
+
+The firewall rule comes with the package (no permission prompt). Unlike the `.exe`'s rule it can't be
+limited to the local network: it opens the server's port on every network, and the token and the
+encrypted link protect it.

@@ -40,6 +40,11 @@ TORCH_CHECK = "import torch, sys; sys.exit(0 if torch.cuda.is_available() and to
 # every package at one version and checked against its hash (tools/lock_windows.py writes these)
 TORCH_LOCK = "requirements-torch-lock-windows.txt"
 HASHES = ["--require-hashes"]
+# ffmpeg for a Windows app package (tools/get_ffmpeg.py): the version the .exe installer downloads, as a zip
+FFMPEG_URL = "https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-essentials_build.zip"
+FFMPEG_SHA256 = "60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba"
+FFMPEG_MEMBER = "ffmpeg-9.0.2-essentials_build/bin/ffmpeg.exe"
+FFMPEG_FOLDER = "ffmpeg"  # under <home>/packages, which the .exe's uninstaller leaves alone (it deletes tools/ffmpeg)
 
 
 def lock_name(requirements: str) -> str:
@@ -259,6 +264,11 @@ def plan(home: str, repo: str, python: str, skip_models: bool, phone_models: boo
     if packaged:
         steps = _packaged_environments(home, repo, python, [(envs.SERVER, "requirements.txt", "server")]
                                        + [(v["env"], v["requirements"], f"voice {v['label']}") for v in voices], read)
+        ffmpeg = ntpath.join(home, envs.PACKAGES, FFMPEG_FOLDER)
+        stamp = (ntpath.join(ffmpeg, envs.STAMP), FFMPEG_SHA256)
+        if read(stamp[0]) != stamp[1]:
+            steps.append(Step("ffmpeg, the audio tool (115 MB)", [python, ntpath.join(repo, "tools", "get_ffmpeg.py"),
+                              FFMPEG_URL, FFMPEG_SHA256, FFMPEG_MEMBER, ffmpeg], stamp=stamp))
         return steps + _after_environments(home, repo, python, python, skip_models, phone_models, exists, langs, samples,
                                            narrator, remake_narrators, packaged=True)
     steps = []

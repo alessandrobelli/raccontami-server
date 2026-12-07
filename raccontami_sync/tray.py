@@ -15,6 +15,8 @@ import sys
 import threading
 import webbrowser
 
+from .version import REPORT
+
 OFF = ("0", "off", "no", "false")
 COLOURS = {"working": (29, 79, 191), "hold": (138, 109, 20), "idle": (107, 116, 132)}
 
@@ -97,13 +99,14 @@ def click_opens(has_window: bool) -> tuple[bool, bool]:
 
 class Tray:
     def __init__(self, name: str, port: int, summary, can, hold_all, continue_all, quit_server, log, folder=None,
-                 connect=None, window=None):
+                 connect=None, window=None, clean_up=None):
         self.url = own_url(env={**os.environ, "RACCONTAMI_PORT": str(port)}, argv=[])
         self.name, self.summary, self.can = name, summary, can
         self.hold_all, self.continue_all, self.quit_server, self.log = hold_all, continue_all, quit_server, log
         self.folder = folder  # where the token and the log are
         self.connect = connect  # () -> what the app asks for, as connect_window.facts() gives it
         self.window = window  # () -> None: shows the server's window (desktopwindow.py), when there is one
+        self.clean_up = clean_up  # () -> None: asks, then removes the downloads (cleanup.py; Windows app package only)
         self.done = threading.Event()
         self.icon = None
         self.kind = None
@@ -152,6 +155,11 @@ class Tray:
             Item("Put everything on hold", act(self.hold_all), enabled=lambda item: self.can()["hold"]),
             Item("Continue what is on hold", act(self.continue_all), enabled=lambda item: self.can()["continue"]),
             pystray.Menu.SEPARATOR,
+            Item("Report a problem (on GitHub)", lambda icon, item: webbrowser.open(REPORT)),
+            # in a thread of its own: its questions wait for the reader
+            Item("Remove the downloaded programs and models...",
+                 lambda icon, item: threading.Thread(target=self.clean_up, daemon=True).start(),
+                 visible=self.clean_up is not None),
             Item("Open the server's folder (token, log)", lambda icon, item: os.startfile(self.folder),  # noqa: S606
                  visible=self.folder is not None),
             Item("Stop the server", lambda icon, item: self.quit_server()),
@@ -200,7 +208,7 @@ class Tray:
 
 
 def start(name: str, summary, can, hold_all, continue_all, quit_server, log, port: int | None = None,
-          folder=None, connect=None, window=None) -> Tray | None:
+          folder=None, connect=None, window=None, clean_up=None) -> Tray | None:
     """Shows the icon, or None when there is none (unavailable() says why). Never raises: the
     server starts either way.
 
@@ -213,7 +221,7 @@ def start(name: str, summary, can, hold_all, continue_all, quit_server, log, por
     if unavailable():
         return None
     tray = Tray(name, own_port() if port is None else port, summary, can, hold_all, continue_all, quit_server, log,
-                folder=folder, connect=connect, window=window)
+                folder=folder, connect=connect, window=window, clean_up=clean_up)
     tray.start()
     return tray
 

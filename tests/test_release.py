@@ -42,6 +42,20 @@ class OwnToolsTest(unittest.TestCase):
         serve.use_own_tools(env)
         self.assertEqual([str(home / "tools" / "ffmpeg" / "bin"), "elsewhere"], env["PATH"].split(os.pathsep))
 
+    def test_in_a_windows_app_package_its_own_ffmpeg_comes_first(self):
+        home = Path(tempfile.mkdtemp())
+        (home / "packages" / "ffmpeg").mkdir(parents=True)
+        env = {"RACCONTAMI_HOME": str(home), "PATH": "elsewhere"}
+        serve.use_own_tools(env, is_packaged=True)
+        self.assertEqual(str(home / "packages" / "ffmpeg"), env["PATH"].split(os.pathsep)[0])
+
+    def test_a_package_does_not_take_the_ffmpeg_of_an_exe_install_in_the_same_folder(self):
+        home = Path(tempfile.mkdtemp())
+        (home / "tools" / "ffmpeg" / "bin").mkdir(parents=True)
+        env = {"RACCONTAMI_HOME": str(home), "PATH": "elsewhere"}
+        serve.use_own_tools(env, is_packaged=True)
+        self.assertEqual("elsewhere", env["PATH"])
+
     def test_without_it_the_path_is_left_alone(self):
         env = {"RACCONTAMI_HOME": tempfile.mkdtemp(), "PATH": "elsewhere"}
         serve.use_own_tools(env)

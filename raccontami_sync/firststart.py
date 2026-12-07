@@ -32,7 +32,8 @@ REPO = Path(__file__).resolve().parent.parent
 SETUP_DONE = ".setup-done"  # in <home>/packages: what the last finished setup installed
 MIN_MEMORY_MB = 7600        # an 8 GB card reports a little less (the installer's rule)
 MIN_DRIVER = 570            # CUDA 12.8
-SOURCES = "download.pytorch.org (PyTorch), pypi.org (the other packages) and huggingface.co (the models)"
+SOURCES = ("download.pytorch.org (PyTorch), pypi.org (the other packages), huggingface.co (the models) "
+           "and github.com (ffmpeg, the audio tool)")
 
 
 # ---------------------------------------------------------------- where the files go
@@ -63,6 +64,32 @@ def suggested_home(drives: list[tuple[str, int]]) -> str:
         return str(Path.home() / "raccontami")
     root = max(drives, key=lambda d: d[1])[0]
     return root.rstrip("\\/") + "\\raccontami"
+
+
+EXE_UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{7791F22F-AA41-462E-8A3A-2EEC6F757AB3}_is1"
+
+
+def _registered_exe_folder() -> str | None:
+    """The folder the .exe installer (installer/raccontami.iss, AppId) registered in Windows' installed apps."""
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, EXE_UNINSTALL_KEY) as key:
+            return str(winreg.QueryValueEx(key, "InstallLocation")[0])
+    except (ImportError, OSError):
+        return None
+
+
+def exe_home(registered=_registered_exe_folder, default: Path = Path.home() / "raccontami") -> str | None:
+    """The folder of a server the .exe installer set up, if it holds a server's data: offered first, so the
+    stories, narrations, token and paired phones carry over. The .exe's own programs there (env, tts, tools)
+    are left alone: this copy keeps its own under packages. Also its default folder, for an .exe that was
+    uninstalled with its data kept."""
+    found = registered()
+    for folder in ([found.rstrip("\\/")] if found else []) + [str(default)]:
+        if (Path(folder) / "server-data").is_dir():
+            return folder
+    return None
 
 
 def fixed_drives() -> list[tuple[str, int]]:
@@ -155,17 +182,18 @@ def install_module():
     return module
 
 
-def setup_print(langs) -> str:
-    """What a finished setup is for: this version, its locks and the languages. When it changes (an update
-    with new packages, other languages) the setup runs again, for what changed."""
-    h = hashlib.sha256(f"{version.VERSION}|{','.join(sorted(langs))}".encode("utf-8"))
+def setup_print(langs, pins=()) -> str:
+    """What a finished setup is for: this version, its locks, the languages and the other pinned downloads
+    (ffmpeg's hash). When it changes (an update with new packages, other languages) the setup runs again,
+    for what changed."""
+    h = hashlib.sha256(f"{version.VERSION}|{','.join(sorted(langs))}|{'|'.join(pins)}".encode("utf-8"))
     for lock in sorted(REPO.glob("requirements*-lock-windows.txt")):
         h.update(lock.read_bytes())
     return h.hexdigest()
 
 
-def setup_done(home: str, langs, read=remembered) -> bool:
-    return read(Path(home) / envs.PACKAGES / SETUP_DONE) == setup_print(langs)
+def setup_done(home: str, langs, pins=(), read=remembered) -> bool:
+    return read(Path(home) / envs.PACKAGES / SETUP_DONE) == setup_print(langs, pins)
 
 
 def downloads(labels: list[str]) -> list[str]:
@@ -231,12 +259,14 @@ def _window(title: str, text: str, rows: list[str] | None = None, folder: str | 
     return answer["yes"], answer["folder"]
 
 
-def ask_home(suggested: str) -> str | None:
+def ask_home(suggested: str, from_exe: bool = False) -> str | None:
+    why = ("The suggestion is the folder of the server installed with the .exe from GitHub: keep it, and your "
+           "stories, narrations and paired phones carry over (this copy downloads its own programs into it)."
+           if from_exe else "The suggestion is the drive with the most free space.")
     pressed, folder = _window(
         "Raccontami server",
         "Where should the server keep its files? They take about 35 GB: the programs it downloads, the models, "
-        "and your stories. The suggestion is the drive with the most free space. They stay there if the "
-        "server is uninstalled.", folder=suggested)
+        f"and your stories. {why} They stay there if the server is uninstalled.", folder=suggested)
     return folder if pressed and folder else None
 
 
@@ -262,7 +292,8 @@ def main(argv=None) -> int:
     a = p.parse_args(argv)
     home = a.home or remembered(home_file())
     if not home:
-        home = ask_home(suggested_home(fixed_drives()))
+        found = exe_home()
+        home = ask_home(found or suggested_home(fixed_drives()), from_exe=bool(found))
         if not home:
             return 1
     remember(home_file(), home)
@@ -270,7 +301,8 @@ def main(argv=None) -> int:
     install = install_module()
     # the languages as the setup will see them: set on the computer, in settings.txt, or English and Italian
     langs = install.resolve_languages("", install._read(str(Path(home) / "settings.txt")), os.environ)
-    if not setup_done(home, langs):
+    pins = [install.FFMPEG_SHA256]
+    if not setup_done(home, langs, pins):
         problem = gpu_problem(query_cards())
         if problem:
             tell(problem)
@@ -280,7 +312,7 @@ def main(argv=None) -> int:
             return 1
         if install.main(["--home", home, "--window"]) != 0:
             return 1
-        remember(Path(home) / envs.PACKAGES / SETUP_DONE, setup_print(langs))
+        remember(Path(home) / envs.PACKAGES / SETUP_DONE, setup_print(langs, pins))
     from . import background
 
     return background.main(["--home", home, "--window"])

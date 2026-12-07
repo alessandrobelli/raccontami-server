@@ -40,15 +40,17 @@ def quiet_drops(loop, context) -> None:
     loop.default_exception_handler(context)
 
 
-def use_own_tools(env=None) -> str | None:
-    """Puts the ffmpeg that the installer (.exe) brought (<home>/tools/ffmpeg/bin) first on the PATH
-    of this server and of what it starts, and returns that folder; None when there is none, and the
-    computer's own ffmpeg is used as before. Done here and not in a start file, so that it also
-    holds for the start without a window."""
-    from . import settings
+def use_own_tools(env=None, is_packaged=None) -> str | None:
+    """Puts the ffmpeg that the setup brought first on the PATH of this server and of what it starts, and
+    returns that folder; None when there is none, and the computer's own ffmpeg is used as before. The .exe
+    installer brings it to <home>/tools/ffmpeg/bin, a Windows app package's setup to <home>/packages/ffmpeg
+    (install.py). Done here and not in a start file, so that it also holds for the start without a window."""
+    from . import envs, settings
 
     env = os.environ if env is None else env
-    folder = settings.home(env) / "tools" / "ffmpeg" / "bin"
+    is_packaged = envs.packaged() if is_packaged is None else is_packaged
+    home = settings.home(env)
+    folder = home / envs.PACKAGES / "ffmpeg" if is_packaged else home / "tools" / "ffmpeg" / "bin"
     if not folder.is_dir():
         return None
     env["PATH"] = str(folder) + os.pathsep + env.get("PATH", "")

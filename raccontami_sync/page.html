@@ -136,8 +136,9 @@
         <button id="check" type="button" data-t="check">Check for a newer version</button>
         <button id="forget" type="button" data-t="forget">Forget the token in this browser</button>
       </div>
-      <p class="muted small" style="margin-top:8px" data-t="checkNote">The check asks GitHub, and only when you press it.</p>
+      <p id="checkNote" class="muted small" style="margin-top:8px" data-t="checkNote">The check asks GitHub, and only when you press it.</p>
       <p id="checkResult" role="status" style="margin-top:10px" hidden></p>
+      <p class="small" style="margin-top:10px" id="reportLine" hidden><a id="report" target="_blank" rel="noopener noreferrer" data-t="report">Report a problem</a><span class="muted" data-t="reportNote">: a narration that is wrong or inappropriate, or anything that does not work (on GitHub).</span></p>
     </div>
   </section>
 
@@ -200,7 +201,9 @@ const TEXTS = {
     confirmDoneAll: "Delete all {0} finished jobs from this computer ({1})?\n\nA story stays on the phone if the phone has already downloaded it. If it has not, it has to be sent again from the app, and the work is done again.\n\nThis cannot be undone.",
     fName: "Name", fGpu: "Graphics card", gpuNone: "none found", fFree: "Free disk space",
     freeLow: "{0}: little is left. A narrated book needs a few GB while it is made", fVersion: "Version",
-    check: "Check for a newer version", checkNote: "The check asks GitHub, and only when you press it.", checking: "Asking GitHub…",
+    check: "Check for a newer version", checkNote: "The check asks GitHub, and only when you press it.",
+    updatesBySelf: "Updates arrive by themselves: Windows installs each new version.",
+    report: "Report a problem", reportNote: ": a narration that is wrong or inappropriate, or anything that does not work (on GitHub).", checking: "Asking GitHub…",
     upToDate: "This is the latest version ({0}).", newer: "Version {0} is out; this server has {1}.", whatsNew: "What is new: {0}",
     howUpdate: "How to update", checkFailed: "GitHub could not be asked. Check the internet connection of the device this page is open on.",
     cause_memory: "The graphics card ran out of memory. Close what else is using it (a game, another AI program) and continue; on a card under 12 GB, set RACCONTAMI_ONE_JOB=1 in settings.txt.",
@@ -262,7 +265,9 @@ const TEXTS = {
     confirmDoneAll: "Eliminare da questo computer tutti i {0} lavori finiti ({1})?\n\nUna storia resta sul telefono se il telefono l'ha già scaricata. Se non l'ha fatto, va mandata di nuovo dall'app e il lavoro viene rifatto.\n\nNon si può annullare.",
     fName: "Nome", fGpu: "Scheda grafica", gpuNone: "nessuna trovata", fFree: "Spazio libero su disco",
     freeLow: "{0}: ne resta poco. Un libro narrato occupa qualche GB mentre viene fatto", fVersion: "Versione",
-    check: "Controlla se c'è una versione più recente", checkNote: "Il controllo chiede a GitHub, e solo quando premi il pulsante.", checking: "Chiedo a GitHub…",
+    check: "Controlla se c'è una versione più recente", checkNote: "Il controllo chiede a GitHub, e solo quando premi il pulsante.",
+    updatesBySelf: "Gli aggiornamenti arrivano da soli: Windows installa ogni nuova versione.",
+    report: "Segnala un problema", reportNote: ": una narrazione sbagliata o inappropriata, o qualcosa che non funziona (su GitHub).", checking: "Chiedo a GitHub…",
     upToDate: "Questa è l'ultima versione ({0}).", newer: "È uscita la versione {0}; questo server ha la {1}.", whatsNew: "Novità: {0}",
     howUpdate: "Come aggiornare", checkFailed: "Non sono riuscito a chiedere a GitHub. Controlla la connessione a internet del dispositivo su cui è aperta questa pagina.",
     cause_memory: "La scheda grafica ha finito la memoria. Chiudi quello che la sta usando (un gioco, un altro programma di IA) e riprendi; con una scheda sotto i 12 GB, metti RACCONTAMI_ONE_JOB=1 in settings.txt.",
@@ -324,7 +329,9 @@ const TEXTS = {
     confirmDoneAll: "Biten {0} işin hepsi bu bilgisayardan silinsin mi ({1})?\n\nTelefon bir hikâyeyi indirdiyse hikâye telefonda kalır. İndirmediyse uygulamadan yeniden gönderilmesi gerekir ve iş yeniden yapılır.\n\nBu geri alınamaz.",
     fName: "Ad", fGpu: "Ekran kartı", gpuNone: "bulunamadı", fFree: "Boş disk alanı",
     freeLow: "{0}: az kaldı. Seslendirilen bir kitap yapılırken birkaç GB yer tutar", fVersion: "Sürüm",
-    check: "Daha yeni bir sürüm var mı, bak", checkNote: "Denetim GitHub'a sorar, yalnızca düğmeye bastığında.", checking: "GitHub'a soruluyor…",
+    check: "Daha yeni bir sürüm var mı, bak", checkNote: "Denetim GitHub'a sorar, yalnızca düğmeye bastığında.",
+    updatesBySelf: "Güncellemeler kendiliğinden gelir: Windows her yeni sürümü kurar.",
+    report: "Bir sorun bildir", reportNote: ": yanlış ya da uygunsuz bir seslendirme, ya da çalışmayan bir şey (GitHub'da).", checking: "GitHub'a soruluyor…",
     upToDate: "Bu en son sürüm ({0}).", newer: "{0} sürümü çıktı; bu sunucuda {1} var.", whatsNew: "Yenilikler: {0}",
     howUpdate: "Nasıl güncellenir", checkFailed: "GitHub'a sorulamadı. Bu sayfanın açık olduğu cihazın internet bağlantısını denetle.",
     cause_memory: "Ekran kartının belleği doldu. Onu kullanan başka şeyleri (bir oyun, başka bir yapay zekâ programı) kapat ve sürdür; 12 GB'tan küçük bir kartta settings.txt dosyasına RACCONTAMI_ONE_JOB=1 yaz.",
@@ -697,6 +704,11 @@ async function refresh() {
     }
     fact(dl, t("fVersion"), health.version);
     $("check").hidden = !health.latestUrl;
+    // a Windows app package is updated by Windows: no check, and the note says so
+    $("checkNote").dataset.t = health.updatesBySelf ? "updatesBySelf" : "checkNote";
+    $("checkNote").textContent = t($("checkNote").dataset.t);
+    if (health.reportUrl) $("report").href = health.reportUrl;
+    $("reportLine").hidden = !health.reportUrl;
     if (!languagesShown) loadLanguages();  // once when the page opens; then after each change
   } catch (e) {
     if (e.status === 401) { showSignIn(token ? t("badToken") : ""); return; }

@@ -402,6 +402,23 @@ class PackagedPlanTest(unittest.TestCase):
         made = [s for s in self.plan(langs=["tr"], samples=set()) if any("make_narrator.py" in a for a in s.argv)][0]
         self.assertEqual("env-a", made.environment)
 
+    def ffmpeg(self, **kw):
+        return [s for s in self.plan(**kw) if any("get_ffmpeg.py" in a for a in s.argv)]
+
+    def test_ffmpeg_is_downloaded_into_the_packages_folder(self):
+        self.assertEqual(HOME + "\\packages\\ffmpeg", self.ffmpeg()[0].argv[-1])
+
+    def test_ffmpeg_is_checked_against_its_pinned_hash(self):
+        self.assertIn(install.FFMPEG_SHA256, self.ffmpeg()[0].argv)
+
+    def test_ffmpeg_already_at_its_pinned_version_is_skipped(self):
+        step = self.ffmpeg()[0]
+        self.assertEqual([], self.ffmpeg(stamps={step.stamp[0]: step.stamp[1]}))
+
+    def test_the_exe_install_downloads_no_ffmpeg_in_its_setup(self):
+        steps = install.plan(HOME, HOME, "py", False, False, exists=lambda p: False)
+        self.assertFalse(any("get_ffmpeg.py" in a for s in steps for a in s.argv))
+
 
 class SwapInTest(unittest.TestCase):
     def setUp(self):

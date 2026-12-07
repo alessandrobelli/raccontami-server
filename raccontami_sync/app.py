@@ -37,6 +37,7 @@ import queue
 import secrets
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -58,11 +59,11 @@ logging.getLogger("torch.distributed.elastic.multiprocessing.redirects").setLeve
 
 from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, UploadFile  # noqa: E402
 
-from . import aligners, awake, banner, connect_window, desktopwindow, envs, gpu_share, langmanage, languages, narrate, paths, pipeline, serverwindow, settings, single, tray, unfinished  # noqa: E402
+from . import aligners, awake, banner, cleanup, connect_window, desktopwindow, envs, gpu_share, langmanage, languages, narrate, paths, pipeline, serverwindow, settings, single, tray, unfinished  # noqa: E402
 from .gate import Gate  # noqa: E402
 from .jsonfile import read_json, write_json  # noqa: E402
 from .positions import Positions, valid as valid_position  # noqa: E402
-from .version import LATEST, VERSION  # noqa: E402
+from .version import LATEST, REPORT, VERSION  # noqa: E402
 
 JOBS = DATA / "jobs"
 JOBS.mkdir(parents=True, exist_ok=True)
@@ -458,7 +459,7 @@ async def _lifespan(_app):
     desk = desktopwindow.current
     icon = tray.start(NAME, work_summary, work_can, hold_everything, continue_everything, stop_server, log, folder=DATA,
                       connect=lambda: connect_window.facts(for_phone, TOKEN, token_file, code, tray.own_port()),
-                      window=desk.show if desk else None)
+                      window=desk.show if desk else None, clean_up=clean_up_downloads if narrate.PACKAGED else None)
 
     def startup(token: str | None) -> list:
         """The start-up block's sections (banner.py); [token] None says which file holds it instead."""
@@ -545,7 +546,11 @@ def health():
             "gpu": _gpu_name(),
             "freeBytes": _free_bytes(),
             "gpuShare": gpu_share.read(GPU_SHARE_FILE),
-            "latestUrl": LATEST,  # for the page's "Check for a newer version": asked only when pressed
+            # for the page's "Check for a newer version", asked only when pressed; a Windows app package is
+            # updated by Windows, so it has no check and the page says updates arrive by themselves
+            "latestUrl": None if narrate.PACKAGED else LATEST,
+            "updatesBySelf": narrate.PACKAGED,
+            "reportUrl": REPORT,  # the page's "Report a problem"
             "queue": work.qsize(), "languages": sorted(pipeline.ALIGN_MODELS),
             "narration": {lang: v.get("label", v["engine"]) for lang, v in narrate.voices(DATA).items()},
             # the voices a narrator can be given, per language (none: one voice only)
@@ -798,6 +803,22 @@ def work_can() -> dict:
     all_jobs = list(jobs.values())
     return {"hold": any(j.state == "queued" or (j.state == "running" and j.kind == "narrate" and not j.hold) for j in all_jobs),
             "continue": any(j.state == unfinished.HELD for j in all_jobs)}
+
+
+def clean_up_downloads() -> None:
+    """The icon's "Remove the downloaded programs and models" (Windows app package): the questions in a program of
+    their own, then the removal in another that waits for this server to stop, since it runs from those packages."""
+    pythonw = str(Path(sys.executable).with_name("pythonw.exe"))
+    env = {**os.environ, "PYTHONPATH": str(paths.REPO)}  # the server's own code, not the packages being removed
+    asked = subprocess.run([pythonw, "-m", "raccontami_sync.cleanup", "ask", "--home", str(paths.HOME)], env=env)
+    if asked.returncode not in (cleanup.DOWNLOADS, cleanup.WITH_DATA):
+        return
+    subprocess.Popen([pythonw, "-m", "raccontami_sync.cleanup", "remove", "--home", str(paths.HOME)]
+                     + (["--with-data"] if asked.returncode == cleanup.WITH_DATA else []),
+                     env=env, cwd=str(paths.HOME), close_fds=True,
+                     creationflags=getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+    log("removing the downloaded programs and models, asked from the icon: the server stops first")
+    stop_server()
 
 
 def stop_server() -> None:
