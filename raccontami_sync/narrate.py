@@ -43,23 +43,24 @@ PAUSE_SPLIT = 0.35
 PAUSE_EMPTY = 1.0  # paragraphs with nothing to say, such as "* * *"
 ALIGNED_ENOUGH = 0.7
 
-from . import languages  # noqa: E402
-from .paths import CACHE, MODELS, TTS, model_homes  # noqa: E402
+from . import envs, languages  # noqa: E402
+from .paths import CACHE, HOME, MODELS, TTS, model_homes  # noqa: E402
 
-
-def _python(env: str) -> str:
-    """The Python of a voice environment under RACCONTAMI_TTS (Windows or Linux layout)."""
-    win = TTS / env / "Scripts" / "python.exe"
-    return str(win if os.name == "nt" else TTS / env / "bin" / "python")
+PACKAGED = envs.packaged()  # a Windows app package: the voices are package folders, not venvs (envs.py)
 
 
 def _voice_python(voice: str) -> str:
-    return _python(languages.VOICE_MODELS[voice]["env"])
+    return envs.python(HOME, TTS, languages.VOICE_MODELS[voice]["env"], PACKAGED)
+
+
+def voice_environ(base, voice: str) -> dict:
+    """The variables a program of [voice]'s environment runs with (envs.py)."""
+    return envs.environ(base, HOME, TTS, languages.VOICE_MODELS[voice]["env"], PACKAGED)
 
 
 def installed_voices() -> set[str]:
     """The voice models whose environment is on this computer (the installer makes only the chosen ones)."""
-    return {v for v in languages.VOICE_MODELS if Path(_voice_python(v)).exists()}
+    return {v for v in languages.VOICE_MODELS if envs.installed(HOME, TTS, languages.VOICE_MODELS[v]["env"], PACKAGED)}
 
 
 def voices(data: Path) -> dict:
@@ -207,7 +208,7 @@ def _to_16k(wav: np.ndarray, sr: int) -> np.ndarray:
 
 
 def _run_worker(job: Path, voice: dict, on_piece, stop, note=lambda msg: None, share_file: Path | None = None) -> None:
-    env = dict(os.environ)
+    env = voice_environ(os.environ, voice["engine"])
     if share_file is not None:
         env["RACCONTAMI_GPU_SHARE_FILE"] = str(share_file)  # the voice paces itself by it (gpu_share.py)
     env.update({

@@ -22,6 +22,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from . import envs
+
 LOG = "window.log"
 KEEP = 1_000_000  # bytes of an old log worth keeping
 
@@ -73,7 +75,7 @@ def main(argv=None, wait: float = 40.0, tell=_tell) -> int:
     from . import settings
 
     settings.load()  # the data folder may be set there
-    from .paths import DATA  # after the settings above: it reads them
+    from .paths import DATA, HOME, TTS  # after the settings above: it reads them
 
     DATA.mkdir(parents=True, exist_ok=True)
     log = DATA / LOG
@@ -81,8 +83,11 @@ def main(argv=None, wait: float = 40.0, tell=_tell) -> int:
         log.write_bytes(log.read_bytes()[-KEEP // 2:])
     start = log.stat().st_size if log.exists() else 0
     python = Path(sys.executable).with_name("python.exe" if os.name == "nt" else "python")
+    code_dir = Path(__file__).resolve().parent.parent
+    # in a Windows app package the server's packages are a folder of their own (envs.py); a venv needs nothing
+    env = envs.environ(os.environ, HOME, TTS, envs.SERVER, envs.packaged(), code=code_dir)
     with open(log, "ab") as out:
-        proc = subprocess.Popen(command(python), cwd=Path(__file__).resolve().parent.parent,
+        proc = subprocess.Popen(command(python), cwd=code_dir, env=env,
                                 stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     try:

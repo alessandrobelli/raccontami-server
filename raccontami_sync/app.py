@@ -58,7 +58,7 @@ logging.getLogger("torch.distributed.elastic.multiprocessing.redirects").setLeve
 
 from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, UploadFile  # noqa: E402
 
-from . import aligners, awake, banner, connect_window, desktopwindow, gpu_share, langmanage, languages, narrate, paths, pipeline, serverwindow, settings, single, tray, unfinished  # noqa: E402
+from . import aligners, awake, banner, connect_window, desktopwindow, envs, gpu_share, langmanage, languages, narrate, paths, pipeline, serverwindow, settings, single, tray, unfinished  # noqa: E402
 from .gate import Gate  # noqa: E402
 from .jsonfile import read_json, write_json  # noqa: E402
 from .positions import Positions, valid as valid_position  # noqa: E402
@@ -904,7 +904,8 @@ def remove_language(code: str, body: dict = Body(default={})):
     """Removes a language: its word-timing model and its narrator made here are deleted (in the server's own
     models folder only), and the voice models named in "voices" if no remaining language needs them."""
     enabled = languages.enabled(os.environ)
-    plan = langmanage.remove_plan(code, enabled, narrate.installed_voices(), HUB, MODELS_DIR, DATA, paths.TTS)
+    plan = langmanage.remove_plan(code, enabled, narrate.installed_voices(), HUB, MODELS_DIR, DATA,
+                                  envs.voices_root(paths.HOME, paths.TTS, narrate.PACKAGED))
     if plan["refused"]:
         raise HTTPException(status_code=400, detail=plan["refused"])
     if body.get("dryRun"):  # what the page's question says before anything is deleted
@@ -944,7 +945,8 @@ def _add_language(code: str, description: str) -> None:
             log(f"adding {lang['name']}: making its narrator (a few minutes on the graphics card)")
             done = subprocess.run([narrate._voice_python("voxcpm2"), str(paths.REPO / "tools" / "make_narrator.py"), code,
                                    str(narrator), "--description", description or languages.NARRATOR],
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                                  env=narrate.voice_environ(os.environ, "voxcpm2"))
             if done.returncode != 0:
                 raise RuntimeError(done.stderr.strip().splitlines()[-1] if done.stderr.strip() else "the narrator could not be made")
         _set_languages(languages.enabled(os.environ) + [code])

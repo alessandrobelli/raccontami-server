@@ -28,12 +28,13 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
-from raccontami_sync import console95, langmanage, setupwindow  # noqa: E402
+from raccontami_sync import console95, envs, langmanage, setupwindow  # noqa: E402
 from raccontami_sync import languages as catalogue  # noqa: E402
 from raccontami_sync import settings  # noqa: E402
 from raccontami_sync.paths import model_homes  # noqa: E402
 
 TORCH_INDEX = "https://download.pytorch.org/whl/cu128"
+PYPI = "https://pypi.org/simple"  # the other packages, beside PyTorch's index, in one run (Windows app package)
 TORCH = ["torch==2.11.0", "torchaudio==2.11.0"]
 TORCH_CHECK = "import torch, sys; sys.exit(0 if torch.cuda.is_available() and torch.__version__.startswith('2.11') else 1)"
 # every package at one version and checked against its hash (tools/lock_windows.py writes these)
@@ -197,6 +198,17 @@ class Step:
     argv: list
     unless: list | None = None  # a check: when it succeeds, the step is not needed
     stamp: tuple | None = None  # (file, text) written once the step succeeded: an update skips it while unchanged
+    into: str | None = None  # the step fills <into>.new, which then takes the place of <into> (package folders)
+    environment: str | None = None  # run with this environment's packages (envs.py; Windows app package only)
+
+
+def swap_in(new: str, final: str) -> None:
+    """A package folder installed in full takes the place of the old one: pip --target does not replace
+    what is already in a folder, so an update is installed beside it and swapped in, never mixed."""
+    if os.path.isdir(final):
+        Path(final, envs.STAMP).unlink(missing_ok=True)  # first: a folder left half-deleted is not taken as done
+        shutil.rmtree(final)
+    os.replace(new, final)
 
 
 def _read_stamp(path: str) -> str | None:
@@ -217,18 +229,43 @@ def _requirements_print(*paths: str) -> str:
     return hashlib.sha256(content + " ".join(TORCH).encode("utf-8")).hexdigest()
 
 
+def _packaged_environments(home: str, repo: str, python: str, environments, read) -> list:
+    """In a Windows app package (envs.py): one pip run per environment, PyTorch's lock and the environment's
+    together (--target does not see what is already in a folder, and --no-deps is safe because each lock
+    is complete), into a fresh folder that then replaces the old one. Skipped while the locks are unchanged."""
+    steps = []
+    torch_lock = ntpath.join(repo, TORCH_LOCK)
+    for name, requirements, label in environments:
+        final = ntpath.join(home, envs.PACKAGES, name)
+        lock = ntpath.join(repo, lock_name(requirements))
+        stamp = (ntpath.join(final, envs.STAMP), _requirements_print(lock, torch_lock))
+        if read(stamp[0]) != stamp[1]:
+            steps.append(Step(f"The packages for the {label}, PyTorch with CUDA included (about 5 GB the first time)",
+                              [python, "-m", "pip", "install", *HASHES, "--no-deps", "--target", final + ".new",
+                               "-r", torch_lock, "-r", lock, "--index-url", TORCH_INDEX, "--extra-index-url", PYPI,
+                               *PIP_PROGRESS], stamp=stamp, into=final))
+    return steps
+
+
 def plan(home: str, repo: str, python: str, skip_models: bool, phone_models: bool, exists=os.path.exists,
-         langs=catalogue.DEFAULT, samples=None, narrator=None, remake_narrators=False, read=_read_stamp) -> list:
+         langs=catalogue.DEFAULT, samples=None, narrator=None, remake_narrators=False, read=_read_stamp,
+         packaged: bool = False) -> list:
     """The programs to run, in order: the server's environment, those of the voice models the languages
     need (languages.py), the models, a narrator for each language VoxCPM2 narrates without a shipped
     sample. Environments that exist are kept; packages whose requirements did not change since the last
-    run are not installed again; a narrator already made is kept unless a new one is asked for."""
+    run are not installed again; a narrator already made is kept unless a new one is asked for.
+    [packaged]: a Windows app package, whose environments are package folders run by [python] (envs.py)."""
+    voices = [catalogue.VOICE_MODELS[voice] for voice in sorted(catalogue.voices_needed(langs, samples))]
+    if packaged:
+        steps = _packaged_environments(home, repo, python, [(envs.SERVER, "requirements.txt", "server")]
+                                       + [(v["env"], v["requirements"], f"voice {v['label']}") for v in voices], read)
+        return steps + _after_environments(home, repo, python, python, skip_models, phone_models, exists, langs, samples,
+                                           narrator, remake_narrators, packaged=True)
     steps = []
-    envs = [(ntpath.join(home, "env"), "requirements.txt", "server")]
-    for voice in sorted(catalogue.voices_needed(langs, samples)):
-        v = catalogue.VOICE_MODELS[voice]
-        envs.append((ntpath.join(home, "tts", v["env"]), v["requirements"], f"voice {v['label']}"))
-    for folder, requirements, label in envs:
+    environments = [(ntpath.join(home, "env"), "requirements.txt", "server")]
+    for v in voices:
+        environments.append((ntpath.join(home, "tts", v["env"]), v["requirements"], f"voice {v['label']}"))
+    for folder, requirements, label in environments:
         py = ntpath.join(folder, "Scripts", "python.exe")
         if not exists(py):
             steps.append(Step(f"Python environment: {label}", [python, "-m", "venv", folder]))
@@ -242,22 +279,33 @@ def plan(home: str, repo: str, python: str, skip_models: bool, phone_models: boo
             steps.append(Step(f"The other packages for the {label} (a few minutes)",
                               [py, "-m", "pip", "install", *HASHES, "-r", lock, *PIP_PROGRESS], stamp=stamp))
     server_py = ntpath.join(home, "env", "Scripts", "python.exe")
+    voxcpm_py = ntpath.join(home, "tts", catalogue.VOICE_MODELS["voxcpm2"]["env"], "Scripts", "python.exe")
+    return steps + _after_environments(home, repo, server_py, voxcpm_py, skip_models, phone_models, exists, langs,
+                                       samples, narrator, remake_narrators)
+
+
+def _after_environments(home, repo, server_py, voxcpm_py, skip_models, phone_models, exists, langs, samples, narrator,
+                        remake_narrators, packaged=False) -> list:
+    """The models, the narrators made here and the phone models, run by the environments' Pythons."""
+    server_env = envs.SERVER if packaged else None
+    voxcpm_env = catalogue.VOICE_MODELS["voxcpm2"]["env"] if packaged else None
+    steps = []
     if not skip_models:
         names = ", ".join(catalogue.name(lang) for lang in langs)
-        steps.append(Step(f"The models for {names}", [server_py, ntpath.join(repo, "tools", "prefetch.py")]))
-    voxcpm_py = ntpath.join(home, "tts", catalogue.VOICE_MODELS["voxcpm2"]["env"], "Scripts", "python.exe")
+        steps.append(Step(f"The models for {names}", [server_py, ntpath.join(repo, "tools", "prefetch.py")],
+                          environment=server_env))
     for lang in catalogue.narrators_to_make(langs, samples):
         out = ntpath.join(home, "server-data", "narrators", f"voxcpm2_{lang}_ref.wav")
         if remake_narrators or not exists(out):
             steps.append(Step(f"A narrator for {catalogue.name(lang)}",
                               [voxcpm_py, ntpath.join(repo, "tools", "make_narrator.py"), lang, out,
-                               "--description", narrator or catalogue.NARRATOR]))
+                               "--description", narrator or catalogue.NARRATOR], environment=voxcpm_env))
     if phone_models:
         for model in PHONE_MODELS:
             name = model.split("/")[1]
             if not exists(ntpath.join(home, "onnx", f"{name}.int8.onnx")):
                 steps.append(Step(f"Phone model {name}", [server_py, ntpath.join(repo, "tools", "export_phone_model.py"),
-                                                         model, ntpath.join(home, "onnx")]))
+                                                         model, ntpath.join(home, "onnx")], environment=server_env))
     return steps
 
 def removal_paths(previous, langs, home: str, models_folder: str, hub) -> list[Path]:
@@ -406,8 +454,11 @@ def _run(args) -> int:
               f"Or give the server another port: RACCONTAMI_PORT in {settings_file}.")
         notes.append(f"Port {port.number} is used by another program: the server cannot start until it stops.")
 
-    steps = plan(home, repo, sys.executable, args.skip_models, args.phone_models, langs=langs,
-                 narrator=args.narrator or None, remake_narrators=args.remake_narrators)
+    packaged = envs.packaged()  # a Windows app package: package folders instead of venvs (envs.py)
+    # the console Python, also when the first start runs this from pythonw.exe: the steps' output is read
+    python = envs.python(Path(home), Path(home) / "tts", envs.SERVER, True) if packaged else sys.executable
+    steps = plan(home, repo, python, args.skip_models, args.phone_models, langs=langs,
+                 narrator=args.narrator or None, remake_narrators=args.remake_narrators, packaged=packaged)
     removing = []
     if args.remove_unticked and args.languages:
         hf = model_homes({**os.environ, **({"RACCONTAMI_MODELS": models.folder} if models.chosen else {})}, Path(models.folder))["HF_HOME"]
@@ -445,20 +496,26 @@ def _run(args) -> int:
             if s.unless and subprocess.run(s.unless, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
                 screen.end(i, "skip")
                 continue
-            if console95.run(s.argv, env, screen) != 0:
+            if s.into:  # what a stopped run left half-installed is started again from nothing
+                shutil.rmtree(s.into + ".new", ignore_errors=True)
+            step_env = envs.environ(env, Path(home), Path(home) / "tts", s.environment, True) if s.environment else env
+            if console95.run(s.argv, step_env, screen) != 0:
                 if screen.cancelled.is_set():  # Stop in the window
                     screen.stopped()
                     return 1
                 screen.end(i, "fail")
                 screen.failed(s.label)  # which step, its last lines and the log
                 return 1
+            if s.into:
+                swap_in(s.into + ".new", s.into)
             if s.stamp:  # an update skips this step while what it depends on is unchanged
                 Path(s.stamp[0]).write_text(s.stamp[1], encoding="utf-8")
             screen.end(i, "done")
-        Path(start).write_bytes(batch_bytes(start_file_text(home, repo, ntpath.join(home, "env", "Scripts", "python.exe"), port.number)))
+        if not packaged:  # the package is started from its own entry in the Start menu, not a .bat
+            Path(start).write_bytes(batch_bytes(start_file_text(home, repo, ntpath.join(home, "env", "Scripts", "python.exe"), port.number)))
         shutil.rmtree(ntpath.join(home, "pip-cache"), ignore_errors=True)
         screen.finish()
-    print(f"\nDone.\nSettings:   {settings_file}\nStart file: {start}\nLog:        {log}")
+    print(f"\nDone.\nSettings:   {settings_file}" + ("" if packaged else f"\nStart file: {start}") + f"\nLog:        {log}")
     return 0
 
 

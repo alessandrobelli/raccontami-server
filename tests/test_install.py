@@ -347,6 +347,96 @@ class PlanTest(unittest.TestCase):
         self.assertFalse(any("export_phone_model.py" in a for s in self.plan() for a in s.argv))
 
 
+class PackagedPlanTest(unittest.TestCase):
+    """In a Windows app package each environment is a folder of packages (raccontami_sync/envs.py)."""
+
+    PY = "C:\\Program Files\\WindowsApps\\Raccontami\\python\\python.exe"
+
+    def plan(self, stamps=None, **kw):
+        args = dict(home=HOME, repo=HOME + "\\raccontami-server", python=self.PY, skip_models=False,
+                    phone_models=False, packaged=True)
+        args.update(kw)
+        stamps = stamps or {}
+        return install.plan(exists=lambda p: False, read=lambda p: stamps.get(p), **args)
+
+    def pips(self, **kw):
+        return [s for s in self.plan(**kw) if "pip" in s.argv]
+
+    def test_no_venv_is_made(self):
+        self.assertFalse(any("venv" in s.argv for s in self.plan()))
+
+    def test_one_pip_run_per_environment(self):
+        self.assertEqual(3, len(self.pips()))
+
+    def test_pytorch_and_the_environment_lock_go_in_together(self):
+        argv = self.pips()[0].argv
+        self.assertEqual([install.TORCH_LOCK, install.lock_name("requirements.txt")],
+                         [Path(argv[i + 1]).name for i, a in enumerate(argv) if a == "-r"])
+
+    def test_the_packages_go_into_a_fresh_folder(self):
+        argv = self.pips()[0].argv
+        self.assertEqual(HOME + "\\packages\\server.new", argv[argv.index("--target") + 1])
+
+    def test_the_fresh_folder_replaces_the_environment(self):
+        self.assertEqual(HOME + "\\packages\\server", self.pips()[0].into)
+
+    def test_every_package_is_hash_checked(self):
+        self.assertTrue(all("--require-hashes" in s.argv for s in self.pips()))
+
+    def test_the_package_python_runs_pip(self):
+        self.assertTrue(all(s.argv[0] == self.PY for s in self.pips()))
+
+    def test_an_environment_whose_locks_did_not_change_is_skipped(self):
+        first = self.pips()[0]
+        self.assertEqual(2, len(self.pips(stamps={first.stamp[0]: first.stamp[1]})))
+
+    def test_the_stamp_is_in_the_environment_folder(self):
+        self.assertEqual(HOME + "\\packages\\server\\.raccontami-packages", self.pips()[0].stamp[0])
+
+    def test_the_models_download_runs_with_the_server_packages(self):
+        models = [s for s in self.plan() if any("prefetch.py" in a for a in s.argv)][0]
+        self.assertEqual("server", models.environment)
+
+    def test_a_narrator_is_made_with_the_voxcpm_packages(self):
+        made = [s for s in self.plan(langs=["tr"], samples=set()) if any("make_narrator.py" in a for a in s.argv)][0]
+        self.assertEqual("env-a", made.environment)
+
+
+class SwapInTest(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.root = Path(tempfile.mkdtemp())
+
+    def test_the_fresh_folder_takes_the_place_of_the_old_one(self):
+        (self.root / "env.new").mkdir()
+        (self.root / "env.new" / "new.txt").write_text("n", encoding="utf-8")
+        (self.root / "env").mkdir()
+        install.swap_in(str(self.root / "env.new"), str(self.root / "env"))
+        self.assertTrue((self.root / "env" / "new.txt").exists())
+
+    def test_nothing_of_the_old_folder_is_left(self):
+        (self.root / "env.new").mkdir()
+        (self.root / "env").mkdir()
+        (self.root / "env" / "old.txt").write_text("o", encoding="utf-8")
+        install.swap_in(str(self.root / "env.new"), str(self.root / "env"))
+        self.assertFalse((self.root / "env" / "old.txt").exists())
+
+    def test_a_first_install_has_no_old_folder(self):
+        (self.root / "env.new").mkdir()
+        install.swap_in(str(self.root / "env.new"), str(self.root / "env"))
+        self.assertFalse((self.root / "env.new").exists())
+
+    def test_a_folder_that_cannot_be_deleted_loses_its_stamp(self):
+        from unittest import mock
+        (self.root / "env.new").mkdir()
+        (self.root / "env").mkdir()
+        (self.root / "env" / install.envs.STAMP).write_text("print", encoding="utf-8")
+        with mock.patch.object(install.shutil, "rmtree", side_effect=PermissionError):
+            with self.assertRaises(PermissionError):
+                install.swap_in(str(self.root / "env.new"), str(self.root / "env"))
+        self.assertFalse((self.root / "env" / install.envs.STAMP).exists())
+
+
 class EnvironmentTest(unittest.TestCase):
     def test_a_chosen_folder_is_passed_to_the_download(self):
         env = install.step_environment({}, HOME, install.Models("E:\\m", True, False, None))
