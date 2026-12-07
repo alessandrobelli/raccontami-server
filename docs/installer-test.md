@@ -30,9 +30,12 @@ install runs, which needs the disk space and the time.
    it. Write down exactly what Windows shows.
 3. Go through the pages: folder, models folder, the two options. Tick the firewall option once and
    check that the permission prompt names *Network Command Shell* (netsh), from Microsoft.
-4. Let it finish (with or without `/DRYRUN`) and start the server from the last page. In the second
-   window (the Windows 95 style setup screen) check that the bar or the clock always moves, also
-   during the long downloads, and that `setup-log.txt` in the server's folder holds the steps' output.
+4. Let it finish (with or without `/DRYRUN`) and start the server from the last page. In the setup
+   window (a real window in the Windows 95 style; no console window should appear, nor flash at each
+   step) check that the bar or the clock always moves, also during the long downloads, and that
+   `setup-log.txt` in the server's folder holds the steps' output. Then check the server's window:
+   the Copy buttons, closing it (the server goes on next to the clock), and the icon's
+   **Show the server's window**.
 5. Open PowerShell and look for detections:
 
    ```powershell
@@ -44,7 +47,8 @@ install runs, which needs the disk space and the time.
    Events 1116/1117 are detections and 1121/1122 are blocks by attack-surface-reduction rules. Each
    one shows the threat's name, the process and the command line.
 6. Run the installer again over the same folder (an update): no models question, nothing
-   downloaded again.
+   downloaded again. Once, click **Stop** in the setup window during a step: after Yes the window
+   closes, and Task Manager shows no `python.exe` of the step left running.
 7. Uninstall from **Settings → Apps**: answer the questions about the models and the data, then check
    that the folder holds only what you chose to keep.
 
