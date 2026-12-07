@@ -200,7 +200,7 @@ class UnchangedPackagesTest(unittest.TestCase):
                             langs=["en"], read=lambda p: stamps.get(p))
 
     def packages(self, steps):
-        return [s for s in steps if "-r" in s.argv]
+        return [s for s in steps if s.stamp]
 
     def test_packages_are_installed_when_nothing_was_recorded(self):
         self.assertEqual(2, len(self.packages(self.plan({}))))
@@ -214,6 +214,41 @@ class UnchangedPackagesTest(unittest.TestCase):
         steps = self.plan({})
         stamps = {s.stamp[0]: "old" for s in self.packages(steps)}
         self.assertEqual(2, len(self.packages(self.plan(stamps))))
+
+
+class LockedPackagesTest(unittest.TestCase):
+    """Every install gets the same packages: each environment from its Windows lock, checked against hashes."""
+
+    REPO = HOME + "\\raccontami-server"
+
+    def steps(self):
+        return install.plan(HOME, self.REPO, "py", False, False, exists=lambda p: True, langs=["en", "it"],
+                            read=lambda p: None)
+
+    def torch(self):
+        return next(s for s in self.steps() if s.label.startswith("PyTorch"))
+
+    def locks(self):
+        return [s.argv[s.argv.index("-r") + 1] for s in self.steps() if s.stamp]
+
+    def test_pytorch_is_installed_from_its_lock(self):
+        argv = self.torch().argv
+        self.assertEqual(self.REPO + "\\" + install.TORCH_LOCK, argv[argv.index("-r") + 1])
+
+    def test_pytorch_is_checked_against_its_hashes(self):
+        self.assertIn("--require-hashes", self.torch().argv)
+
+    def test_pytorch_brings_nothing_else(self):  # what it needs is in each environment's lock, at its versions
+        self.assertIn("--no-deps", self.torch().argv)
+
+    def test_each_environment_installs_its_own_lock(self):
+        self.assertEqual(sorted(self.REPO + "\\" + f for f in ("requirements-lock-windows.txt",
+                                                                "requirements-qwen-lock-windows.txt",
+                                                                "requirements-voxcpm-lock-windows.txt")),
+                         sorted(self.locks()))
+
+    def test_the_packages_are_checked_against_their_hashes(self):
+        self.assertTrue(all("--require-hashes" in s.argv for s in self.steps() if s.stamp))
 
 
 class UntickedLanguagesTest(unittest.TestCase):
@@ -295,7 +330,7 @@ class PlanTest(unittest.TestCase):
         self.assertNotIn([HOME + "\\tools\\python\\python.exe", "-m", "venv", HOME + "\\env"], [s.argv for s in steps])
 
     def test_pytorch_is_installed_only_when_the_check_fails(self):
-        torch = [s for s in self.plan() if "torch==2.11.0" in s.argv][0]
+        torch = [s for s in self.plan() if s.label.startswith("PyTorch")][0]
         self.assertIsNotNone(torch.unless)
 
     def test_every_pip_step_reports_its_download_progress(self):  # the setup window draws its bar from it

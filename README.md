@@ -537,6 +537,19 @@ hours.
 The three Python environments exist because the voices need library versions that conflict with
 each other. The API the app uses is described in [docs/api.md](docs/api.md).
 
+Every Windows install gets the same files:
+
+- **Packages:** the installer installs each environment from its lock file
+  (`requirements-…-lock-windows.txt`): every package at one version, checked against its hash
+  (`pip --require-hashes`). The `requirements*.txt` stay the files to edit, and what Linux and Docker
+  install; after changing one, run `tools/lock_windows.py` (its first lines say how). Packages that
+  come only as source (openai-whisper, among others) are built on the computer: their own file is
+  checked, the build tools are not.
+- **Models:** every model in the tables is downloaded and loaded at a fixed commit
+  (`REVISIONS` in `raccontami_sync/languages.py`). A model you choose yourself, in `settings.txt` or
+  `voices.json`, follows its repository, and so do the optional phone models.
+- **PyTorch already installed** by an older version of the installer is kept as it is, unchecked.
+
 ## Licence
 
 Apache 2.0, see [LICENSE](LICENSE). The models are downloaded from their authors under their own

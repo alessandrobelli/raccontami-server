@@ -228,11 +228,14 @@ function Ensure-Env($dir, $requirements, $label) {
     try { & $python -c "import torch, sys; sys.exit(0 if torch.cuda.is_available() and torch.__version__.startswith('2.11') else 1)" 2>$null; $haveTorch = -not $LASTEXITCODE } catch { $haveTorch = $false }
     if (-not $haveTorch) {
         Write-Host "installing PyTorch with CUDA (about 3 GB; the bar below shows the download)..."
-        & $python -m pip install torch==2.11.0 torchaudio==2.11.0 --index-url $TorchIndex
+        # PyTorch alone, checked against its hashes; what it needs is in the environment's own lock
+        & $python -m pip install --require-hashes --no-deps -r "$Repo\requirements-torch-lock-windows.txt" --index-url $TorchIndex
         if ($LASTEXITCODE) { Fail "PyTorch install failed in $dir" }
     } else { Write-Host "PyTorch with CUDA: already there" }
     Write-Host "installing the other packages (a few minutes, nothing is shown meanwhile)..."
-    & $python -m pip install -q -r "$Repo\$requirements"
+    # the environment's Windows lock (tools/lock_windows.py): every package at one version, checked against its hash
+    $lock = $requirements -replace '\.txt$', '-lock-windows.txt'
+    & $python -m pip install -q --require-hashes -r "$Repo\$lock"
     if ($LASTEXITCODE) { Fail "Installing $requirements failed in $dir" }
     Write-Host "ok"
 }

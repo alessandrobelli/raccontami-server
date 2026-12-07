@@ -36,6 +36,14 @@ from raccontami_sync.paths import model_homes  # noqa: E402
 TORCH_INDEX = "https://download.pytorch.org/whl/cu128"
 TORCH = ["torch==2.11.0", "torchaudio==2.11.0"]
 TORCH_CHECK = "import torch, sys; sys.exit(0 if torch.cuda.is_available() and torch.__version__.startswith('2.11') else 1)"
+# every package at one version and checked against its hash (tools/lock_windows.py writes these)
+TORCH_LOCK = "requirements-torch-lock-windows.txt"
+HASHES = ["--require-hashes"]
+
+
+def lock_name(requirements: str) -> str:
+    """The Windows lock of a requirements file: requirements-voxcpm.txt -> requirements-voxcpm-lock-windows.txt"""
+    return requirements[:-len(".txt")] + "-lock-windows.txt"
 PORT = 8765
 PIP_PROGRESS = ["--progress-bar", "raw"]  # "Progress N of M" lines, which the setup window turns into its bar
 LOG = "setup-log.txt"  # in the home folder: every line the steps printed
@@ -198,12 +206,14 @@ def _read_stamp(path: str) -> str | None:
         return None
 
 
-def _requirements_print(path: str) -> str:
-    """What an environment's packages depend on: the requirements file and the PyTorch version."""
-    try:
-        content = Path(path).read_bytes()
-    except OSError:
-        content = path.encode("utf-8")
+def _requirements_print(*paths: str) -> str:
+    """What an environment's packages depend on: its lock and PyTorch's."""
+    content = b""
+    for path in paths:
+        try:
+            content += Path(path).read_bytes()
+        except OSError:
+            content += path.encode("utf-8")
     return hashlib.sha256(content + " ".join(TORCH).encode("utf-8")).hexdigest()
 
 
@@ -222,13 +232,15 @@ def plan(home: str, repo: str, python: str, skip_models: bool, phone_models: boo
         py = ntpath.join(folder, "Scripts", "python.exe")
         if not exists(py):
             steps.append(Step(f"Python environment: {label}", [python, "-m", "venv", folder]))
+        torch_lock, lock = ntpath.join(repo, TORCH_LOCK), ntpath.join(repo, lock_name(requirements))
+        # PyTorch alone: what it needs comes with the other packages, at the versions this environment needs
         steps.append(Step(f"PyTorch with CUDA for the {label} (about 3 GB the first time)",
-                          [py, "-m", "pip", "install", *TORCH, "--index-url", TORCH_INDEX, *PIP_PROGRESS],
-                          unless=[py, "-c", TORCH_CHECK]))
-        stamp = (ntpath.join(folder, ".raccontami-packages"), _requirements_print(ntpath.join(repo, requirements)))
+                          [py, "-m", "pip", "install", *HASHES, "--no-deps", "-r", torch_lock, "--index-url", TORCH_INDEX,
+                           *PIP_PROGRESS], unless=[py, "-c", TORCH_CHECK]))
+        stamp = (ntpath.join(folder, ".raccontami-packages"), _requirements_print(lock, torch_lock))
         if read(stamp[0]) != stamp[1]:
             steps.append(Step(f"The other packages for the {label} (a few minutes)",
-                              [py, "-m", "pip", "install", "-r", ntpath.join(repo, requirements), *PIP_PROGRESS], stamp=stamp))
+                              [py, "-m", "pip", "install", *HASHES, "-r", lock, *PIP_PROGRESS], stamp=stamp))
     server_py = ntpath.join(home, "env", "Scripts", "python.exe")
     if not skip_models:
         names = ", ".join(catalogue.name(lang) for lang in langs)
